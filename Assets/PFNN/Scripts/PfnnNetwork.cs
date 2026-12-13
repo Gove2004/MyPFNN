@@ -61,9 +61,11 @@ namespace PFNNDemo
 
             watch.Stop();
             network.LoadMilliseconds = watch.ElapsedMilliseconds;
-            Debug.Log($"[PFNN] loaded {network.LoadedBins} phase bins " +
+            Debug.Log($"[PFNN] baked {network.LoadedBins} phase bins from " +
+                      $"{PfnnModelData.Slices} slices " +
                       $"({new FileInfo(path).Length / 1e6:F1} MB) in " +
-                      $"{network.LoadMilliseconds} ms");
+                      $"{network.LoadMilliseconds} ms " +
+                      $"(bake {network._data.BakeMilliseconds} ms)");
             return network;
         }
 
@@ -164,6 +166,7 @@ namespace PFNNDemo
     {
         public string source;
         public int bins;
+        public int slices;
         public int xdim;
         public int hdim;
         public int ydim;
@@ -196,7 +199,7 @@ namespace PFNNDemo
             var manifest = JsonUtility.FromJson<PfnnManifest>(File.ReadAllText(path));
             if (manifest == null || manifest.network == null || manifest.joints == null)
                 throw new InvalidDataException("pfnn_manifest.json: missing sections");
-            if (manifest.format != 2)
+            if (manifest.format != 3)
                 throw new InvalidDataException("pfnn_manifest.json: unsupported format");
             if (manifest.joints.count != 31 ||
                 manifest.joints.names == null || manifest.joints.names.Length != 31 ||
@@ -205,6 +208,7 @@ namespace PFNNDemo
                 manifest.joints.rest_pose_flat.Length != 31 * 3)
                 throw new InvalidDataException("pfnn_manifest.json: bad joint block");
             if (manifest.network.bins != PfnnNetwork.Bins ||
+                manifest.network.slices != PfnnModelData.Slices ||
                 manifest.network.xdim != PfnnNetwork.XDim ||
                 manifest.network.hdim != PfnnNetwork.HDim ||
                 manifest.network.ydim != PfnnNetwork.YDim)

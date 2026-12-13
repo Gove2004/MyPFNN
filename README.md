@@ -3,10 +3,12 @@
 PFNN（Phase-Functioned Neural Network，相位函数神经网络）的独立重实现：
 PyTorch 离线数据/训练管线 + Unity 6 实时角色控制 Demo。
 
-项目不依赖 Sentis、ONNX 或任何推理插件。导出的 50 个 phase bin 权重由自定义
-ComputeShader 或 Burst 编译的并行 CPU 作业直接消费。打开播放器就能用键鼠控制
-角色在 25×25 m 的山间盆地里行走、慢跑、蹲伏、跳跃、撞开障碍和爬台阶山路，
-并实时查看相位、步态权重、推理耗时等遥测。
+项目不依赖 Sentis、ONNX 或任何推理插件。导出的 4 组专家权重在加载时烘焙成
+50 个 phase bin，由自定义 ComputeShader 或 Burst 编译的并行 CPU 作业直接消费。
+打开播放器就能用键鼠控制角色在 25×25 m 的山间盆地里行走、慢跑、蹲伏、跳跃、
+撞开障碍和爬台阶山路，并实时查看相位、步态权重、推理耗时等遥测。默认显示
+31 关节调试骨架，按 V 或点右侧按钮可在调试骨架、`XN_Character.fbx` 蒙皮角色
+和黑塔（MMD）之间循环切换。
 
 这份文档不仅说明“怎么运行”，还按文件、按方法解释“代码为什么这样写”。如果
 你只想跑起来，读第 3、4 节即可；想改代码，建议从第 5、6、7 节顺着数据流读；
@@ -14,7 +16,8 @@ ComputeShader 或 Burst 编译的并行 CPU 作业直接消费。打开播放器
 [Python/README.md](Python/README.md)。
 
 当前版本（2026-12）的关键状态：单张 25×25 m 封闭盆地、1 栋房子、无中央木箱、
-0.12 m 一级的密集台阶山路、四道不可见空气墙、自动测试共 11 张截图。
+0.12 m 一级的密集台阶山路、四道不可见空气墙、可选 31 关节 XN 蒙皮角色与
+14 骨驱动的黑塔 MMD 角色、自动测试共 15 张截图。
 
 ## 目录
 
@@ -48,9 +51,9 @@ ComputeShader 或 Burst 编译的并行 CPU 作业直接消费。打开播放器
 
 1. **离线侧**：把原始 BVH 动作处理成训练库，用 PyTorch 复现原版 PFNN 的
    四专家网络与训练流程，并把结果导出成 Unity 可直接读取的二进制权重。
-2. **实时侧**：在 Unity 6 中用固定 60 Hz 的控制器驱动 31 关节骨架，负责
-   输入、轨迹预测、步态混合、相位推进、根节点碰撞、跳跃、地形贴合、相机、
-   HUD 和自动测试。
+2. **实时侧**：在 Unity 6 中用固定 60 Hz 的控制器驱动 31 关节骨架，并把同一
+   组关节位置重定向到可选的 XN 蒙皮角色与黑塔 MMD 角色；负责输入、轨迹预测、
+   步态混合、相位推进、根节点碰撞、跳跃、地形贴合、相机、HUD 和自动测试。
 
 原始 `E:\Projects\Unity\PFNN` 是 Unity 2022 的参考 Demo，只用于对照算法与
 数据，本工程不修改它；`Python/Orignal/` 是原版 Python 代码与动作数据的只读
@@ -58,7 +61,7 @@ ComputeShader 或 Burst 编译的并行 CPU 作业直接消费。打开播放器
 
 ### 1.3 为什么不直接用 Sentis / ONNX
 
-- 网络只有 50 组固定维度的全连接层，权重布局完全可控；自写 kernel 可以
+- 网络只有 4 组固定维度的全连接层，权重布局完全可控；自写 kernel 可以
   精确复现 Python 端的“参数级相位插值 + 归一化 + ELU”，避免模型转换误差。
 - 需要同时提供 GPU 与确定性 CPU 两条路径，并用 CPU 结果给 GPU 做自检；
   推理框架通常不暴露这种逐 bin 的底层控制。
@@ -90,8 +93,11 @@ ComputeShader 或 Burst 编译的并行 CPU 作业直接消费。打开播放器
 | Python | 3.13.7（`Python/.venv`） |
 | 训练依赖 | torch 2.11.0+cu128、numpy 2.4.2、scipy 1.17.1 |
 
-工程不是 git 仓库；`Library/`、`Logs/`、`UserSettings/`、`*.csproj`、`*.sln`
-都是 Unity/IDE 生成的中间文件，可以安全删除后重建。
+工程用 git 管理，`.gitattributes` 把 `Assets/StreamingAssets/PFNN/*.bin` 交给 Git
+LFS。运行时权重现在只有 9.6 MB，LFS 已不是必需，保留规则是为了避免体积再次
+膨胀。`Library/`、`Logs/`、
+`UserSettings/`、`*.csproj`、`*.sln` 都是 Unity/IDE 生成的中间文件，可以安全
+删除后重建。
 
 ### 2.2 顶层目录
 
@@ -101,7 +107,7 @@ MyPFNN/
 │  ├─ PFNN/
 │  │  ├─ Scripts/                 运行时 C#（程序集 PFNNDemo.Runtime）
 │  │  ├─ Editor/                  编辑器工具（程序集 PFNNDemo.Editor）
-│  │  ├─ Resources/               世界地形、GPU kernel
+│  │  ├─ Resources/               世界地形、GPU kernel、Characters/XN 与 Herta 角色资源
 │  │  ├─ Materials/               Terrain/Sky/Building/Roof
 │  │  ├─ Terrain/                 Grass/Rock 贴图与 TerrainLayer
 │  │  └─ Scenes/PFNN.unity        生成的 Demo 场景
@@ -120,25 +126,27 @@ MyPFNN/
 
 | 文件 | 行数量级 | 角色 |
 | --- | --- | --- |
-| `Scripts/DemoBootstrap.cs` | 330 | 场景入口、启动装配、固定步循环、R 重置 |
+| `Scripts/DemoBootstrap.cs` | 425 | 场景入口、启动装配、固定步循环、R 重置、三态角色切换 |
 | `Scripts/PfnnController.cs` | 450 | 运动状态机：轨迹、步态、相位、根节点、姿态 |
-| `Scripts/Trajectory.cs` | 115 | 111 点轨迹与左右地形采样 |
-| `Scripts/PfnnNetwork.cs` | 255 | 推理门面、后端选择、GPU 自检、参考数据读取 |
-| `Scripts/Inference/PfnnModelData.cs` | 192 | mmap 读权重、`NativeArray` 存储、bin 映射 |
+| `Scripts/Trajectory.cs` | 103 | 111 点轨迹与左右地形采样 |
+| `Scripts/PfnnNetwork.cs` | 258 | 推理门面、后端选择、GPU 自检、参考数据读取 |
+| `Scripts/Inference/PfnnModelData.cs` | 307 | mmap 读四组专家权重、Burst 烘焙 50 个 bin、`NativeArray` 存储、bin 映射 |
 | `Scripts/Inference/BurstCpuBackend.cs` | 189 | 三层 Burst `IJobParallelFor` 前向 |
 | `Scripts/Inference/ComputeGpuBackend.cs` | 136 | ComputeBuffer 上传与三 kernel dispatch |
-| `Scripts/Inference/IPfnnInferenceBackend.cs` | 20 | 前向接口 |
+| `Scripts/Inference/IPfnnInferenceBackend.cs` | 15 | 前向接口 |
 | `Resources/PfnnInference.compute` | 73 | `Layer0/1/2` 三个 kernel |
 | `Scripts/App/DemoCommandLine.cs` | 57 | `-pfnn*` 参数解析 |
 | `Scripts/App/DemoKeyboardInput.cs` | 49 | 键盘到相机相对 `PfnnInput` |
 | `Scripts/App/JumpMotion.cs` | 66 | 竖直跳跃积分 |
 | `Scripts/App/BumpSensor.cs` | 52 | 前方障碍探测与短减速 |
 | `Scripts/Input/PfnnInput.cs` | 17 | 每步用户意图 |
-| `Scripts/SkeletonView.cs` | 163 | 31 关节球 + 骨骼线 |
+| `Scripts/SkeletonView.cs` | 161 | 31 关节球 + 骨骼线 |
+| `Scripts/SkinnedAvatarView.cs` | 319 | XN 蒙皮角色：骨骼映射、姿态重定向、URP 材质 |
+| `Scripts/HertaAvatarView.cs` | 252 | 黑塔 MMD 角色：14 骨方向重定向、骨盆/腰椎跟随 |
 | `Scripts/TrajectoryRenderer.cs` | 146 | 轨迹线、采样点、目标箭头 |
-| `Scripts/FollowCamera.cs` | 75 | 第三人称环绕相机 |
-| `Scripts/DemoHud.cs` | 480 | 运行时 UGUI、双语、遥测 |
-| `Scripts/DemoAutoTest.cs` | 331 | 自动测试与截图 |
+| `Scripts/FollowCamera.cs` | 81 | 第三人称环绕相机 |
+| `Scripts/DemoHud.cs` | 499 | 运行时 UGUI、双语、遥测、蒙皮开关 |
+| `Scripts/DemoAutoTest.cs` | 409 | 自动测试与截图 |
 | `Editor/DemoBuilder.cs` | 849 | 地形、材质、光照、建筑、场景、打包 |
 | `Editor/RuntimeValidation.cs` | 164 | 推理与地形校验 |
 
@@ -151,12 +159,13 @@ MyPFNN/
 
 1. 双击 `Build/MyPFNN.exe`。
 2. 用 WASD + 鼠标操作角色。
-3. 右侧面板可调移动速度和渲染帧率；F1 隐藏 HUD，F3 切换语言，F4 切换
-   GPU/CPU。
+3. 右侧面板可调移动速度和渲染帧率，也可循环切换调试骨架 / XN / 黑塔；F1 隐藏
+   HUD，F3 切换语言，F4 切换 GPU/CPU，V 切换角色显示。
 
-`Build/` 约 290 MB，其中 `Assets/StreamingAssets/PFNN` 的运行时权重约
-119.6 MB（114 MiB）。权重加载约 0.24–0.34 s；加上 shader 初始化、GPU 上传和
-自检，第一次进入场景通常在 0.5 s 左右。播放器日志在 Unity 默认的
+`Build/` 约 309 MB，其中 `Assets/StreamingAssets/PFNN` 的运行时权重只有
+9.6 MB（9.1 MiB）。权重加载 + 烘焙 50 个 bin 约 73–80 ms（烘焙本身 45–51 ms）；
+加上 shader 初始化、GPU 上传和自检，第一次进入场景通常在 0.5 s 左右。播放器
+日志在 Unity 默认的
 `%USERPROFILE%\AppData\LocalLow\<公司>\<产品>\Player.log`。
 
 可选命令行参数：
@@ -185,7 +194,7 @@ Build\MyPFNN.exe -pfnnSpeed 10
 首次导入需要编译着色器，通常几分钟。`Assets/StreamingAssets/PFNN/` 下的
 `pfnn_runtime.bin`、`pfnn_reference.bin`、`pfnn_manifest.json` 是运行时数据，
 不要删除或移动。场景本身只包含地形、天空、雾、光照、1 栋房子和空气墙；
-角色、骨架、相机 rig、HUD 和轨迹都在运行时由 `DemoBootstrap` 创建。
+角色、骨架、蒙皮模型、相机 rig、HUD 和轨迹都在运行时由 `DemoBootstrap` 创建。
 
 ### 3.3 只关心运行 / 只关心训练
 
@@ -207,8 +216,9 @@ Build\MyPFNN.exe -pfnnSpeed 10
 | Ctrl（左/右） | 蹲伏（Crouch） |
 | Space | 跳跃；触发后按抛物线运动，空中不能二段跳 |
 | 鼠标右键拖动 | 环绕相机；水平灵敏度 0.22，垂直 0.16 |
-| 滚轮 | 缩放；距离范围 2.2–11 m，默认 5.5 m |
+| 滚轮 | 缩放；每格 0.6 m，范围 2.2–11 m，默认 5.5 m |
 | T | 显示/隐藏轨迹 |
+| V | 调试骨架 → XN → 黑塔 → 调试骨架 循环切换（也可点右侧按钮） |
 | R | 传送回出生点，并清空跳跃、Bump、步进累加器和相机状态 |
 | F1 | 显示/隐藏整个 HUD |
 | F3 | 中/英切换 |
@@ -228,6 +238,10 @@ raycast（只检测 `Obstacles` 层），命中后进入约 0.65 s 的 Bump 步�
 - **渲染帧率（30–120 Hz）**：只设置 `Application.targetFrameRate`。30 Hz 时
   每帧补跑两个 60 Hz 步，120 Hz 时在步之间插值；轨迹、相位和位移与 60 Hz
   基本一致（只差批处理边界的一两步），改变帧率不会改变网络本身。
+- **蒙皮角色**：在调试骨架、`XN_Character.fbx` 和黑塔 MMD 模型之间循环切换；
+  三者互斥显示。默认关闭，保持调试骨架的原始观感。某个模型缺失时它的那一档
+  会被跳过。蒙皮模式只改变显示，控制器、步态、碰撞和自动测试的运动指标都不
+  受影响。
 
 HUD 顶部显示后端、推理耗时、FPS 和当前速度倍率；左侧遥测面板显示相位、
 bin、速度、阻尼、贴地高度、离地高度和 6 路步态权重。底部是操作提示。
@@ -258,7 +272,8 @@ bin、速度、阻尼、贴地高度、离地高度和 6 路步态权重。底�
 │ PfnnModelData：权重与归一化参数                             │
 ├────────────────────────────────────────────────────────────┤
 │ 表示层                                                     │
-│ SkeletonView · TrajectoryRenderer · FollowCamera · DemoHud   │
+│ SkeletonView · SkinnedAvatarView · HertaAvatarView          │
+│ TrajectoryRenderer · FollowCamera · DemoHud                 │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -298,7 +313,7 @@ PfnnController.Step(input)
   └─ 姿态 0.5 混合
         │
         ▼
-SkeletonView / TrajectoryRenderer / FollowCamera / DemoHud
+SkeletonView / SkinnedAvatarView / HertaAvatarView / TrajectoryRenderer / FollowCamera / DemoHud
 ```
 
 ### 5.4 启动时序
@@ -310,8 +325,8 @@ HUD、相机等组件：
 Awake
  ├─ 解析 -pfnnRenderHz / -pfnnSpeed，设置 targetFrameRate、关闭 vSync
  ├─ EnsureMaps        确认/创建 Terrain，生成 maps[0]
- ├─ LoadData          读 manifest + pfnn_runtime.bin，AttachGpu
- ├─ BuildActor        new PfnnController → Initialize → SkeletonView → Trajectory
+ ├─ LoadData          读 manifest + 四组专家权重，烘焙 50 个 bin，AttachGpu
+ ├─ BuildActor        new PfnnController → Initialize → SkeletonView → 可选 XN/黑塔蒙皮 → Trajectory
  ├─ BuildCamera       Camera + FollowCamera.Initialize
  ├─ BuildInput        DemoKeyboardInput(camera, controller)
  ├─ BuildHud          DemoHud.Initialize（运行时建 Canvas/EventSystem）
@@ -326,7 +341,7 @@ Awake
 
 ```
 Update（每个渲染帧）
- ├─ T / R 快捷键
+ ├─ T / V / R 快捷键
  ├─ 读输入（脚本输入或键盘）
  ├─ 跳跃上升沿 -> JumpMotion.Request
  ├─ accumulator += min(deltaTime, 0.25) * MovementSpeed
@@ -339,6 +354,8 @@ Update（每个渲染帧）
  ├─ alpha = accumulator / (1/60)
  ├─ 根节点/朝向 = Lerp(Previous, Current, alpha) + 跳跃偏移
  ├─ SkeletonView.UpdatePose(alpha, jumpOffset)
+ ├─ SkinnedAvatarView.UpdatePose(alpha, jumpOffset)（可见时）
+ ├─ HertaAvatarView.UpdatePose(alpha, jumpOffset)（可见时）
  └─ TrajectoryRenderer.UpdateVisual
 ```
 
@@ -498,7 +515,7 @@ PFNN 本身不预测跳跃高度，只接收 `Jump = true` 来选择空中步态
   实测约 `1.04 m`（固定步长离散误差）。
 - `BeginStep` 在控制器步之前消耗起跳请求；`Integrate` 在控制器步之后积分。
 - 空中时 `stepInput.Jump` 被强制为 true，落地后恢复输入步态。
-- 根节点仍贴地，跳跃偏移只加到 `SkeletonView.UpdatePose` 和 actor 变换上，
+- 根节点仍贴地，跳跃偏移只加到骨架/蒙皮角色的显示姿态和 actor 变换上，
   这样相位、轨迹和地形采样不会被竖直运动污染。
 - `Reset` 清空偏移、速度和着地状态，但保留 `MaxHeight` 供自动测试报告。
 
@@ -537,6 +554,7 @@ Vector3 root = _controller.GetInterpolatedRoot(alpha) + Vector3.up * _jump.Offse
 _actor.transform.rotation = Quaternion.Euler(
     0f, _controller.GetInterpolatedYaw(alpha) * Mathf.Rad2Deg, 0f);
 _skeleton.UpdatePose(alpha, _jump.Offset);
+if (_avatar != null) _avatar.UpdatePose(alpha, _jump.Offset);
 ```
 
 `GetInterpolatedYaw` 用 `Mathf.LerpAngle`，避免 359°→1° 时反向旋转。30 Hz 时
@@ -562,7 +580,7 @@ _skeleton.UpdatePose(alpha, _jump.Offset);
 **字段与属性**。`[SerializeField]` 的 `viewCamera`、`sceneTerrain`、`maps`、
 `trajectoryCorrection` 由 `DemoBuilder` 在生成场景时写入；`UseScriptedInput` /
 `ScriptedInput` 是给自动测试用的公开入口；只读属性把控制器、相机、骨架、
-网络、地图、出生点、状态行暴露给 HUD 和测试。
+蒙皮角色、网络、地图、出生点、状态行暴露给 HUD 和测试。
 
 **`Awake`**。先解析命令行并设置帧率，然后按“地图 → 数据 → 角色 → 相机 →
 输入 → HUD”的顺序装配。异常被捕获后写入 `StatusLine`，这样即使权重缺失，
@@ -574,14 +592,18 @@ HUD 也能显示原因。
 地形。这个回退让“只放一个空场景 + PFNN 脚本”也能跑起来。
 
 **`LoadData`**。要求 `StreamingAssets/PFNN` 下 manifest 和 runtime bin 都存在；
-先 `PfnnManifestLoader.Load` 校验格式/维度/关节块，再 `PfnnNetwork.Load` 读权重，
+先 `PfnnManifestLoader.Load` 校验格式/维度/关节块，再 `PfnnNetwork.Load` 读四组
+专家权重并烘焙 50 个 bin，
 最后 `Resources.Load<ComputeShader>("PfnnInference")` 并 `AttachGpu`。GPU 失败
 不会中断启动，只是保持 CPU。
 
 **`BuildActor`**。创建 `PfnnController`，把序列化的 `trajectoryCorrection`
 （0.75）写进去，`Initialize(terrain, network, joints, spawn, yaw)`；然后创建
-`PFNN Actor` 空物体、`SkeletonView`、`TrajectoryRenderer`。骨架和轨迹都不是
-场景 prefab，避免场景文件膨胀。
+`PFNN Actor` 空物体、`SkeletonView`、`TrajectoryRenderer`。随后依次尝试
+`Resources.Load<GameObject>("Characters/XN/XN_Character")` 与
+`("Characters/Herta/Herta")`，加载成功则再建一个默认隐藏的
+`SkinnedAvatarView` / `HertaAvatarView`；模型缺失只记一条警告，不影响骨架
+Demo。这些对象都不是场景 prefab，避免场景文件膨胀。
 
 **`Update`** 是运行时逻辑的主干（见 5.5 节）。两个细节：
 
@@ -600,9 +622,11 @@ int maxSteps = Mathf.Clamp(
 每帧最多补 64 步，防止卡顿或 10× 速度下 accumulator 爆炸；`dt` 也限制在
 0.25 s，避免编辑器暂停后恢复时一次补几万步。
 
-**`SetRenderHz` / `SetMovementSpeed` / `ToggleBackend` / `SetLanguage`** 都是
-HUD 的回调。渲染帧率只改 `Application.targetFrameRate`；速度只改 accumulator
-的乘数；后端切换只在 `GpuAvailable` 时生效。
+**`SetRenderHz` / `SetMovementSpeed` / `ToggleBackend` / `ToggleSkinnedAvatar` /
+`SetLanguage`** 都是 HUD 的回调。渲染帧率只改 `Application.targetFrameRate`；
+速度只改 accumulator 的乘数；后端切换只在 `GpuAvailable` 时生效；
+`SetSkinnedAvatar` / `SetHerta` 各自把“显示自己”和“隐藏另外两个视图”绑在
+一起，保证骨架与两套蒙皮永远不会同时出现。
 
 **`OnDestroy`** 调用 `_network?.Dispose()`，释放 `NativeArray` 和
 `ComputeBuffer`，编辑器停止播放时不会留下泄漏警告。
@@ -677,25 +701,28 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 `PfnnNetwork` 是门面：
 
 - `Load(path)`：`PfnnModelData.Load` + `BurstCpuBackend`，记录
-  `LoadMilliseconds`，打印 bin 数和文件大小。
+  `LoadMilliseconds`，打印 bin 数、专家切片数、文件大小和烘焙耗时。
 - `AttachGpu(shader)`：检查 `SystemInfo.supportsComputeShaders`，创建
   `ComputeGpuBackend`，然后 `SelfTestGpu`。
 - `SelfTestGpu`：用 `x[i] = XMean[i] + 0.25*XStd[i]*sin(i*0.37)`、`phase=0.37`
   同时跑 CPU/GPU，记录最大绝对差 `GpuSelfTestError`。
 - `Infer`：优先 GPU，任何异常都会 `ReleaseGpu()` 并回退 CPU；记录
   `LastInferenceMilliseconds`。
-- `PfnnManifestLoader`：校验 `format == 2`、31 关节、名称/父级/静止姿态长度、
-  342/512/311 维度。
+- `PfnnManifestLoader`：校验 `format == 3`、31 关节、名称/父级/静止姿态长度、
+  50/4/342/512/311 维度。
 - `PfnnReference.Load`：读 `pfnn_reference.bin`，magic `0x50524D31`、版本 1、
   每条包含 phase + 342 输入 + 311 期望输出。
 
 `PfnnModelData`：
 
-- `Load` 用 `MemoryMappedFile` 只读打开，先读 6 个 int 头，校验 magic
-  `0x50464E4E`、版本 2、50/342/512/311。
-- 归一化参数各读成 `NativeArray`；权重按 bin-major 顺序追加到
-  `W0/B0/W1/B1/W2/B2`。每次只分配一个临时 `float[]`（最大 512×512），
-  托管峰值内存约 1 MB，而不是整个 120 MB。
+- `Load` 用 `MemoryMappedFile` 只读打开，先读 7 个 int 头，校验 magic
+  `0x50464E4E`、版本 3、50/342/512/311/4。
+- 归一化参数各读成 `NativeArray`；四组专家权重按 slice-major 顺序读进
+  `S0/B0/S1/B1/S2/B2`，每次只分配一个临时 `float[]`（最大 512×512），
+  托管峰值内存约 1 MB。
+- `BakeBins` 用 Burst `IJobParallelFor` 把四组切片按相位烘焙成 50 个 bin
+  的 `W0/B0/W1/B1/W2/B2`，然后释放切片。cubic 在 float64 下求值、只做一次
+  float32 取整，因此结果与预计算导出的权重逐位相同。
 - `Validate` 检查 `XStd/YStd > 1e-12` 且均值不是 NaN；损坏文件直接抛异常。
 - `BinForPhase`：`phase -= Floor(phase)`，`bin = (int)(phase*50)`，NaN 返回 0，
   越界钳到 0..49。
@@ -752,10 +779,77 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 
 ### 7.8 表示层
 
+**`SkinnedAvatarView`**：可选的蒙皮显示。模型来自
+`Resources/Characters/XN/XN_Character.fbx`（约 3.0 MB），是 Blender 导出的 Generic 骨骼，
+没有动画片段；31 根骨骼的名称、父子关系和骨长与 PFNN manifest 基本一致，
+另有 30 个 `SkinnedMeshRenderer`、25 个材质和 2 张外部 base-colour 贴图
+（裙子和上衣）。因此不需要运行时 humanoid retargeting，按名字直接映射即可。
+
+`Build` 先禁用并销毁模型自带的 `Animator`/`Animation`，再按
+`controller.JointNames` 建立骨骼数组；同时记录每根骨骼相对 avatar 根节点的
+绑定旋转，以及“指向语义子骨”的绑定方向。`PreferredChild` 表避免了
+Hips→腿、Spine1→肩、手→指根等歧义：例如 Hips 选 LowerBack 而不是左腿，
+Spine1 选 Neck 而不是 LeftShoulder。
+
+`UpdatePose(alpha, lift)` 读取与骨架完全相同的插值关节位置，加跳跃偏移后逐根
+设置世界位置。根骨骼用网络朝向乘绑定旋转；其余骨骼用
+`Quaternion.FromToRotation(bindDirection, targetDirection)` 把绑定方向对准
+目标子骨，再左乘根朝向和绑定旋转。没有子骨的叶子骨骼保留绑定局部旋转。
+这样只靠位置就能恢复肢体朝向，代价是沿骨骼轴的 twist 不可观测，快速摆臂时
+可能出现轻微袖口滚动；对当前演示动作足够稳定。
+
+材质不直接使用 FBX 导入结果，而是在运行时按 25 个材质的颜色/金属度/光滑度
+重新创建 `Universal Render Pipeline/Lit`，并设置 `_Cull=0` 以保留 Blender
+中的双面布料和发片。头发和虹膜在 glTF 里没有 baseColorFactor，代码按参考
+配色转换成线性值（头发 `#BC9069`、虹膜 `#8A6A4E`）；裙子和上衣加载
+`Resources/Characters/XN/Textures/` 下的贴图；眼睛高光保留自发光。骨架和蒙皮通过
+`SkeletonView.Visible` / `SkinnedAvatarView.Visible` 互斥切换，V 键和右侧
+“蒙皮角色”按钮都调用 `DemoBootstrap.SetSkinnedAvatar`。
+
+蒙皮只是显示层，不参与物理、轨迹或步态；没有足部 IK、手指独立动画和布料
+模拟。若换成其他体型或非 T-pose 绑定，需要重新做绑定方向/比例适配。
+
+**`HertaAvatarView`**：第二套可选蒙皮显示，模型来自
+`Resources/Characters/Herta/Herta.fbx`（约 4.8 MB，PMX 转换的 MMD 模型，
+共 563 根骨骼、7 张外部贴图）。它的骨架与 PFNN 完全不同名、不同层级、不同
+骨长，无法按名字批量映射，因此只驱动 14 根真正带蒙皮权重的骨：
+足 D / ひざ D / 足首 D / 足先 EX 四条腿链，上半身 / 上半身 1 / 上半身 2 /
+首 / 頭 的脊柱链，以及腕 / ひじ / 手首 的两条手臂链。
+
+映射表 `Mapping` 每行是 `{MMD 骨, 模型内的瞄准骨, PFNN 关节, PFNN 子关节}`。
+左右腿是有意交叉的（PFNN `RightUpLeg` 驱动 MMD `左足D`）：PFNN 的骨架把
+解剖右侧放在 -X（XN 模型就是按这个布局做的），而 MMD 惯例是左侧在 -X，不交叉
+的话两条腿会镜像。改动这一列之前先确认这一点，否则腿会反。
+
+`Build` 记录每根骨相对模型原点的绑定旋转，以及“指向瞄准骨”的绑定方向；同时
+记下 `下半身` 与 `上半身` 两根骨的引用。`UpdatePose` 用与骨架、XN 完全相同的
+插值关节位置驱动：
+
+- 物体原点跟随 `RootPosition` 和 yaw，跳跃偏移整体加上；
+- `下半身`、`上半身` 的世界位置直接取自 PFNN `Hips`、`LowerBack` 关节，这样
+  蹲伏和落地会真正降低身体，而不只是把腿弯在空中；
+- 其余 14 根骨把目标方向先转进模型空间（`inverseRoot × direction`），用
+  `FromToRotation(bindDirection, local)` 求出相对绑定姿态的增量，再左乘根朝向
+  与绑定旋转；位置由骨长自然传播。必须在模型空间对齐：`FromToRotation` 只返回
+  最短弧，绕骨骼轴的 twist 不在解里，而脊柱骨近乎竖直、yaw 恰好就是这个 twist。
+  在世界空间直接对齐的话，上半身会一直朝着绑定方向，而没被驱动的下半身靠父级
+  继承拿到了 yaw，看上去就是“只有下半身转身”。
+
+保留 MMD 骨长的代价是脚的位置由“髋位置 + MMD 腿长”决定，与 PFNN 的脚位
+必然有偏差。启动日志打印的实测值是 `pelvis 1.08 m, toe 0.05 m`，即腿长
+1.03 m，而对齐到 PFNN 的 0.98 m 髋高后脚底约低 4.5 cm —— 想要贴地就按
+`0.98/1.08 ≈ 0.91` 给模型做一次统一缩放。MMD 的 IK 骨在转换后的 FBX 里
+不存在，所以腿只能驱动 D 链。
+
+材质只在运行时修正 FBX 导入丢失的两件事：`髪`、`眉睫`、`目光` 三张卡片的
+alpha clip（否则发丝和睫毛是实心方块），以及关闭 `receiveShadows`（宽檐帽
+否则会把整张脸压黑）。骨架、XN、黑塔三者通过各自的 `Visible` 互斥切换。
+
 **`SkeletonView`**：为 31 个关节各建一个球，索引 0 没有骨骼线，其余每个关节
 一条 `LineRenderer` 连到父关节。颜色按部位：脊柱金、左腿蓝、右腿青、左臂绿、
 右臂橙、头部白。`UpdatePose(alpha, lift)` 用插值后的关节位置加跳跃偏移，
-每帧更新球和线的端点；线段长度接近 0 时禁用，避免 NaN。
+每帧更新球和线的端点；线段长度接近 0 时禁用，避免 NaN。隐藏时把整个
+GameObject 失活，`UpdatePose` 也会提前返回。
 
 **`TrajectoryRenderer`**：一条 111 点 `LineRenderer`，渐变从灰到白到青；
 12 个采样点小球（过去灰、未来青）；一个橙色目标箭头和箭头头。`T` 键切换
@@ -777,9 +871,10 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
   `LegacyRuntime.ttf`。
 - 左侧遥测：phase/bin、speed/damping、后端/推理耗时/FPS/加载耗时、位置/地形、
   离地/最高、6 路步态条。
-- 右侧设置：后端按钮、语言按钮、速度滑条（对数 0.1–10×）、渲染帧率滑条
-  （30–120）、输入提示。
-- 底部操作提示和状态行；`F1/F3/F4` 快捷键在 `Update` 里处理。
+- 右侧设置：后端按钮、蒙皮角色按钮、语言按钮、速度滑条（对数 0.1–10×）、
+  渲染帧率滑条（30–120）、输入提示。两套模型都缺失时蒙皮按钮会置灰并显示
+  “不可用”；只有一套可用时按钮直接跳到那一套。
+- 底部操作提示和状态行；`F1/F3/F4` 与 V（蒙皮切换）在 `Update` 里处理。
 
 ### 7.9 `DemoAutoTest.cs`：无人值守验证
 
@@ -790,16 +885,20 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 3. 走 1.5 s → 斜向慢跑 1.5 s → 蹲 1 s → 跳 0.38 s → Bump 0.6 s →
    站立 0.9 s；
 4. 记录位移，关闭脚本输入，执行 R 重置，量重置距离；
-5. 关雾、禁用相机 rig，俯视拍整张地图（`(0,24,-17)`，欧拉 55°）；
-6. 恢复雾，打开 HUD 拍中文/英文；
-7. 关雾拍台阶路特写（`(10.5,4.5,-13.5)` 看向 `(-2,1.6,-9.9)`）；
-8. `CountBoundaryWalls` 在 ±12.45 m 四处 `OverlapBox` 找名为 `Air Wall`
-   的碰撞体；
-9. 生成 `autotest_report.json`，按 PASS/FAIL 退出 0/1。
+5. 若 XN 蒙皮可用：隐藏轨迹，切换过去拍背后 `07b_avatar`，再把相机移到
+   角色正前方 2.4 m 拍 `07c_avatar_front`，然后切回骨架；
+6. 若黑塔可用：同样隐藏轨迹，切过去走 0.9 s 拍 `07d_herta`，再移到正前方
+   2.1 m 拍 `07e_herta_front`，然后切回骨架；
+7. 关雾、禁用相机 rig，俯视拍整张地图（`(0,24,-17)`，欧拉 55°）；
+8. 恢复雾，打开 HUD 拍中文/英文；
+9. 关雾拍台阶路特写（`(10.5,4.5,-13.5)` 看向 `(-2,1.6,-9.9)`）；
+10. `CountBoundaryWalls` 在 ±12.45 m 四处 `OverlapBox` 找名为 `Air Wall`
+    的碰撞体；
+11. 生成 `autotest_report.json`，按 PASS/FAIL 退出 0/1。
 
 `Track` 每帧累计相位、最大速度、最大地形误差、最大关节水平漂移、6 路步态
 峰值、非有限值检测。报告字段包括 backend、GPU 自检误差、模拟/渲染频率、
-截图数、边界墙数、失败列表等。
+截图数、边界墙数、两套蒙皮的可用性与骨骼数、失败列表等。
 
 判定阈值：
 
@@ -811,10 +910,12 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 | 最大速度 | `< 1.0 m/s` |
 | 地形误差 | `> 0.15 m` |
 | 关节漂移 | `> 8 m` |
-| 截图数 | `< 11` |
+| 截图数 | `< 11 + 2×可用角色数` |
 | 跳跃高度 | `< 0.30 m` |
 | 重置距离 | `> 0.75 m` |
 | 边界墙 | `< 4` |
+| XN 蒙皮角色 | 不可用或骨骼数 ≠ 31 |
+| 黑塔角色 | 不可用或映射骨数 `< 12` |
 | 步态峰值 | 任一路 `< 0.5` |
 | GPU | 不可用 / 未启用 / 自检 `> 2e-3` |
 
@@ -863,7 +964,7 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 
 | 文件 | 大小（约） | 内容 |
 | --- | --- | --- |
-| `pfnn_runtime.bin` | 119.6 MB（114 MiB） | 50 个 phase bin 的权重与归一化参数 |
+| `pfnn_runtime.bin` | 9.6 MB（9.1 MiB） | 4 组专家权重与归一化参数 |
 | `pfnn_reference.bin` | 152 KB | 58 组 Python 参考输入/输出 |
 | `pfnn_manifest.json` | 40 KB | 网络元信息、关节层级、静止姿态、文件 SHA-256 |
 
@@ -871,19 +972,23 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 
 ```
 int32 magic = 0x50464E4E ("PFNN")
-int32 version = 2
-int32 bins = 50, xdim = 342, hdim = 512, ydim = 311
+int32 version = 3
+int32 bins = 50, xdim = 342, hdim = 512, ydim = 311, slices = 4
 float32 xmean[342], xstd[342]
 float32 ymean[311], ystd[311]
-重复 50 次（每个 bin）：
+重复 4 次（每组专家切片）：
     float32 W0[512*342], b0[512]
     float32 W1[512*512], b1[512]
     float32 W2[311*512], b2[311]
 ```
 
-每行按 C-order 存储，`W0[row, col]` 的 `col` 是输入特征。`bin` 参数在
-`phase = i/50` 处用三次插值预先算好；运行时用 `floor(phase*50)` 选择所属
-bin，属于速度优先的近似（误差约为半个 bin 的相位偏移）。
+每行按 C-order 存储，`W0[row, col]` 的 `col` 是输入特征。文件里只存四组专家
+权重，50 个 bin 在加载时由 `PfnnModelData.BakeBins` 用 Burst 并行烘焙：对
+`i=0..49` 取 `pscale = 4*(i/50)`、`mu = pscale - floor(pscale)`、`k1 = floor(pscale) % 4`，
+对四组切片做三次插值。插值在 float64 下求值、只做一次 float32 取整，与导出
+侧的 `export_unity._cubic` 运算顺序一致，因此烘焙结果与预计算导出逐位相同。
+运行时仍用 `floor(phase*50)` 选择所属 bin，属于速度优先的近似（误差约为半个
+bin 的相位偏移）。
 
 `pfnn_reference.bin`：
 
@@ -1036,7 +1141,7 @@ cd Python
 | `training/` | `TrainConfig`、`Trainer`、`CheckpointStore`、指标、日志 |
 | `train_pfnn.py` | argparse 门面 |
 | `export.py` | `network.npz` 与 50 组原始 bin |
-| `export_unity.py` | `pfnn_runtime.bin`、参考用例、manifest |
+| `export_unity.py` | `pfnn_runtime.bin`（四组专家权重）、参考用例、manifest |
 | `tests/` | 模型与动作测试 |
 
 ### 10.3 动作预处理与特征
@@ -1137,14 +1242,16 @@ W1、W2、trainer 种子；bias 初始化为 0。
 
 ### 10.7 导出
 
-`export_unity.phase_bins`：
+`export_unity` 的两个步骤：
 
-- 读 `network.npz` 的 `L000_W..L005_b`；
-- 对 `i=0..49`，`pscale = 4*(i/50)`，`mu = pscale % 1`，`k1 = floor(pscale) % 4`；
-- 对 W0/W1/W2/b0/b1/b2 做三次插值，转 float32；
-- `write_runtime_bin` 按第 8 节布局写小端；
-- `write_reference` 生成 50 个 bin 中心用例 + 8 个验证库抽样；
-- manifest 记录维度、关节、静止姿态、文件 SHA-256。
+- `write_runtime_bin`：读 `network.npz` 的 `L000_W..L005_b`，按第 8 节布局把
+  四组专家切片原样写成小端（9.6 MB）。
+- `phase_bins` + `write_reference`：对 `i=0..49` 取 `pscale = 4*(i/50)`、
+  `mu = pscale % 1`、`k1 = floor(pscale) % 4`，对 W0/W1/W2/b0/b1/b2 做三次
+  插值转 float32，再用这批 bin 生成 50 个 bin 中心用例 + 8 个验证库抽样。
+  这一步只为参考值服务，不再写进运行时文件。
+
+manifest 记录维度、专家切片数、关节、静止姿态、文件 SHA-256。
 
 `export.py` 另外保留原版风格的 `network.npz` 和 300 个 `*.bin`，方便与
 `Python/Orignal` 对照。
@@ -1183,8 +1290,9 @@ Unity 菜单 `PFNN/Validate Runtime`，或命令行：
 - 网络加载、维度、归一化参数、bin 映射有效性。
 
 当前结果（`Build/runtime_validation.json`）：**PASS**，58 组，推理误差
-`3.29e-5`，地形误差 `0.0000019 m`，权重加载 `235 ms`（多次实测
-235–335 ms）。
+`3.29e-5`，地形误差 `0.0000019 m`，权重加载 + 烘焙 `80 ms`（烘焙 `48 ms`）。
+推理误差与改动前逐位相同（`0.000032901763916015625`），说明加载期烘焙出的
+权重与原先预计算的 bin 一致。
 
 ### 11.2 播放器自动测试
 
@@ -1193,31 +1301,37 @@ Build/MyPFNN.exe -pfnnAutotest
 ```
 
 流程：站立 → 行走 → 斜向慢跑 → 蹲伏 → 跳跃 → Bump → 站立 → R 重置 →
-俯视拍整张地图 → 中/英 HUD → 台阶路特写。检查数值有限性、相位推进、位移、
-速度、贴地、关节漂移、跳跃高度、gait 覆盖、重置误差、四道边界空气墙、GPU
-可用性与自检误差，并把 11 张截图和 `autotest_report.json` 写到
-`Build/Screenshots/`。退出码 0 为 PASS，1 为 FAIL。
+XN 蒙皮角色背后/正面 → 黑塔角色行走/正面 → 俯视拍整张地图 → 中/英 HUD →
+台阶路特写。检查数值有限性、相位推进、位移、速度、贴地、关节漂移、跳跃高度、
+gait 覆盖、重置误差、四道边界空气墙、两套蒙皮的可用性与骨骼数、GPU 可用性
+与自检误差，并把截图和 `autotest_report.json` 写到 `Build/Screenshots/`。
+截图数固定 11 张，每个可用的蒙皮角色再加 2 张（全开 15 张）；两套蒙皮模型
+都按必需项断言，缺失会让报告 FAIL。退出码 0 为 PASS，1 为 FAIL。
 
-当前 60 Hz 结果（`Build/Screenshots/autotest_report.json`）：**PASS**
+最近一次 60 Hz 实测（`Build/Screenshots/autotest_report.json`）：**PASS**
 
 | 指标 | 当前值 |
 | --- | --- |
-| 总时长 | 8.60 s |
-| 相位推进 | 6.148 周期 |
-| 位移 | 5.420 m |
-| 最大速度 | 1.680 m/s |
-| 最大地形误差 | 0.0334 m |
-| 最大关节水平漂移 | 0.559 m |
+| 总时长 | 10.01 s |
+| 相位推进 | 7.348 周期 |
+| 位移 | 5.479 m |
+| 最大速度 | 1.683 m/s |
+| 最大地形误差 | 0.0335 m |
+| 最大关节水平漂移 | 0.561 m |
 | 最大跳跃高度 | 1.040 m |
 | 重置距离 | 0.00 m |
 | 边界墙 | 4/4 |
 | GPU 自检最大差 | 7.63e-6 |
 | 步态峰值 | 6 路均约 1.0 |
-| 截图 | 11 |
+| XN 蒙皮角色 | 可用，31 骨骼 |
+| 黑塔角色 | 可用，14 骨映射（pelvis 1.08 m、toe 0.05 m） |
+| 截图 | 15 |
 | failures | `[]` |
 
-截图包括 `01_walk` 到 `07_reset`、`08_overview`、`09_hud_zh`、
-`10_hud_en`、`11_stairs`。仓库不保存截图，运行测试会自动重建目录。
+截图包括 `01_walk` 到 `07_reset`、XN 背后 `07b_avatar`、正面
+`07c_avatar_front`、黑塔行走 `07d_herta`、正面 `07e_herta_front`、
+`08_overview`、`09_hud_zh`、`10_hud_en`、`11_stairs`。
+仓库不保存截图，运行测试会自动重建目录。
 
 ### 11.3 渲染帧率一致性
 
@@ -1225,9 +1339,9 @@ Build/MyPFNN.exe -pfnnAutotest
 
 | 渲染帧率 | 位移 | 相位 | 结果 |
 | --- | --- | --- | --- |
-| 30 Hz | 5.478 m | 6.155 | PASS |
-| 60 Hz | 5.400 m | 6.148 | PASS |
-| 120 Hz | 5.397 m | 6.148 | PASS |
+| 30 Hz | 5.492 m | 6.227 | PASS |
+| 60 Hz | 5.407 m | 6.220 | PASS |
+| 120 Hz | 5.396 m | 6.212 | PASS |
 
 差异仅来自固定步长批处理的时间边界，说明改变渲染帧率不会改变网络预测。
 
@@ -1252,33 +1366,39 @@ max abs diff `5.8e-8`，反向 + Adam 在固定 batch 上从 1.0496 降到 0.064
 
 ## 12. 性能与资源
 
-- 权重加载约 0.24–0.34 s（119.6 MB，内存映射读取 + 校验 + `NativeArray`
-  拷贝）；完整启动约 0.5 s。
+- 权重加载约 73–80 ms（9.6 MB 内存映射读取 + 校验 + Burst 烘焙 50 个 bin，
+  烘焙本身 45–51 ms）；完整启动约 0.5 s。烘焙期峰值内存比常驻多一份四组
+  切片（约 9 MB），烘焙结束后立即释放。
 - GPU 路径每步同步读回 311 个输出，当前规模下足够实时，但还不是异步流水线；
   HUD 会显示 `LastInferenceMilliseconds`。
 - CPU 路径是 Burst 多线程，无 GPU 环境可用；速度较慢，但结果与 GPU 自检
   差值在 `1e-5` 量级。
 - 渲染帧率只影响画面刷新，不影响模拟；30 Hz 批量补步，120 Hz 插值。
-- 自动测试在 RTX 5060 Laptop 上约 8.6 s 完成完整动作序列、重置、俯视与
-  台阶路特写，共 11 张截图。
-- `Build/` 约 290 MB；`Assets/StreamingAssets/PFNN` 约 119.6 MB；
-  `Python/Data` 约 25 GB。
+- 自动测试在 RTX 5060 Laptop 上约 10.0 s 完成完整动作序列、重置、两套蒙皮
+  正反面、俯视与台阶路特写，全开时共 15 张截图。
+- `Build/` 约 309 MB；`Assets/StreamingAssets/PFNN` 约 9.6 MB；
+  XN 模型与贴图约 4 MB；黑塔模型与贴图约 19 MB；`Python/Data` 约 25 GB。
 
 ## 13. 已知限制
 
 - 全量网络只训练了 **3 个 macro epoch**（原版 20），动作幅度和速度弱于
   完整训练；可以继续训练后重新导出。
-- 不支持运行时导入 GLB/FBX 并自动重定向。Unity 播放器原生不支持运行时导入
-  FBX；要支持需引入 glTFast/Assimp 等加载器，并补一层 humanoid retargeting。
-- 当前只显示纯骨骼，不生成蒙皮网格；因此不存在材质、蒙皮权重和布料等效果。
+- 不提供通用的运行时 GLB/FBX 导入与自动 humanoid retargeting。内置的
+  `XN_Character.fbx` 因为骨骼名称/层级/骨长与 PFNN 一致，可以按名字直接驱动；
+  黑塔 MMD 模型靠一张 14 行的手写映射表，这两者都不可推广到任意模型，换角色
+  需要重新做骨骼映射、比例和绑定姿态适配。
+- 蒙皮显示只用关节位置重建旋转，没有沿骨骼轴的 twist 信息，也没有足部 IK、
+  手指独立动画或布料模拟；快速摆臂时袖口可能有轻微滚动。黑塔模型骨盆高
+  1.08 m、腿长 1.03 m，对齐到 PFNN 的 0.98 m 髋高后脚底约低 4.5 cm，行走时
+  会有轻微入地；要么接受，要么按 `0.98/1.08` 给模型统一缩放。
 - gait 权重不强制归一化（原 Demo 同样允许和 >1），HUD 显示原始值。
 - GPU 后端使用同步 `GetData` 读回，不是异步流水线。
 - 地图只有一张 25×25 m 的封闭盆地，没有切图/流式加载；10× 速度下会很快
   撞到外围空气墙。
 - 运行时只使用网络输出的根运动、未来轨迹、关节位置/速度和相位增量；
   接触通道和关节旋转 log 目前未参与控制。
-- 工程不是 git 仓库，没有提交历史；`Build/Screenshots` 和 Unity `Logs`
-  属于可再生成产物。
+- `Build/Screenshots`、Unity `Logs` 和 `Library` 属于可再生成产物；
+  权重使用 Git LFS，克隆时需先安装 `git lfs`，否则只会得到指针文件。
 - 本仓库未单独声明许可证；二次分发时请同时遵守 `Python/Orignal/LICENSE.md`
   中原版代码与数据的许可条款。
 
@@ -1330,11 +1450,12 @@ Console 若出现 `missing .../pfnn_runtime.bin` 就是数据缺失。场景里�
 训练时相位作为最后一列拼进网络输入；运行时 `Infer(x, phase, y)` 把相位
 单独传入，避免它被归一化。342 维特征本身完全一致。
 
-**为什么用 50 个预插值 bin，而不是运行时直接插值四组专家？**
+**为什么文件里只存四组专家，运行时还要烘焙 50 个 bin？**
 
-运行时每步只有一次前向，50 个 bin 的误差约为半个 bin；这样可以避免在
-C#/ComputeShader 里实现完整的三次参数插值，权重也只需上传一次。对 60 Hz
-实时控制来说，速度收益大于这个近似误差。
+四组切片只有 9.6 MB，50 个 bin 是 114 MB。烘焙一次性花 45–48 ms，换来包体和
+仓库缩到十分之一，权重仍只上传 GPU 一次。如果改成每帧在相邻 bin 之间插值，
+每帧要多算约 60 万个权重，60 Hz 下不划算，所以运行时保留 `floor(phase*50)`
+的最近 bin 查找，误差约为半个 bin 的相位偏移。
 
 **可以删除 Library、Logs、UserSettings、csproj 吗？**
 
@@ -1348,10 +1469,23 @@ C#/ComputeShader 里实现完整的三次参数插值，权重也只需上传一
 
 **骨骼视图能换成真实角色吗？**
 
-可以，但需要自己做蒙皮/重定向。当前网络输出的是固定 31 关节、固定比例的
-关节位置和速度；直接把成人数据模型套到其他体型上会出现脚滑、穿地、关节
+工程已内置两套可切换的蒙皮角色：按 V 或点右侧“蒙皮角色”按钮，在调试骨架、
+`XN_Character.fbx`（31 关节，名称与 manifest 一致）和黑塔 MMD 模型（14 骨
+方向重定向）之间循环。它们只替换显示，不改变网络、步态和碰撞。
+
+换成其他角色仍需自己做蒙皮/重定向。当前网络输出的是固定 31 关节、固定比例
+的关节位置和速度；直接把成人数据模型套到其他体型上会出现脚滑、穿地、关节
 极限不自然。常见做法是均匀缩放做快速验证，或在目标骨架上用 IK/retargeting
 适配脚部接触。
+
+**按 V 没有出现蒙皮角色？**
+
+先看 Console：`[PFNN] optional XN avatar not found in Resources` 或
+`optional Herta avatar not found in Resources` 表示 FBX 没导入或路径不对；
+`skinned avatar is missing bone ...`、`Herta avatar mapping failed for ...`
+表示模型骨骼名与映射表不一致。也要确认
+`Resources/Characters/XN/XN_Character.fbx` 和 `Resources/Characters/Herta/Herta.fbx`
+及其 `Textures/` 存在。两个模型都缺失时 HUD 按钮会显示“不可用”并置灰。
 
 **成人数据训练的模型能用在小孩角色上吗？**
 
@@ -1369,7 +1503,7 @@ C#/ComputeShader 里实现完整的三次参数插值，权重也只需上传一
 
 **为什么不用 Sentis/ONNX？**
 
-权重只有 50 组固定维度的全连接层，自己写 ComputeShader 可以完全控制权重
+权重只有 4 组固定维度的全连接层，自己写 ComputeShader 可以完全控制权重
 布局、归一化和同步读回，避免引入推理框架和模型转换误差；CPU 路径也便于
 逐位对照 Python 参考。
 
@@ -1391,9 +1525,11 @@ C#/ComputeShader 里实现完整的三次参数插值，权重也只需上传一
    和速度；预计 25–30 小时。
 2. **运行时模型导入**：评估 glTFast/Assimp + humanoid retargeting，支持
    GLB/FBX 角色和儿童比例。
-3. **异步 GPU 读回**：用 ComputeBuffer 异步回读或双缓冲，减少同步等待。
-4. **更多地形/障碍**：在保持 60 Hz 的前提下增加地图内容或流式加载。
-5. **测试扩展**：增加不同地形坡度、连续跳跃、长时间稳定性测试。
+3. **蒙皮细化**：给两套蒙皮角色加足部 IK、手指姿态和更好的 twist 估计，
+   减少快速摆臂时的袖口滚动，并把黑塔模型的髋高按身高缩放对齐。
+4. **异步 GPU 读回**：用 ComputeBuffer 异步回读或双缓冲，减少同步等待。
+5. **更多地形/障碍**：在保持 60 Hz 的前提下增加地图内容或流式加载。
+6. **测试扩展**：增加不同地形坡度、连续跳跃、长时间稳定性测试。
 
 ## 16. 参考与致谢
 

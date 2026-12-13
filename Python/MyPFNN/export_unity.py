@@ -2,9 +2,11 @@
 Unity 6 demo.
 
 The Unity demo does not read ``network.npz`` or 300 individual ``*.bin``
-files.  It reads one little-endian blob with the 50 precomputed phase bins
+files.  It reads one little-endian blob holding the four raw expert slices,
 plus a small manifest (normalisation, joint hierarchy, rest pose) and a
-reference input/output set used by the editor validation runner.
+reference input/output set used by the editor validation runner.  The 50
+runtime phase bins are baked in memory from the four slices when the demo
+loads, by ``PfnnModelData.BakeBins``.
 
 Usage (from ``Python``):
 
@@ -16,16 +18,17 @@ Usage (from ``Python``):
 Packing layout of ``pfnn_runtime.bin`` (all values little-endian)::
 
     int32   magic      0x50464E4E ("PFNN")
-    int32   version    2
+    int32   version    3
     int32   bins       50
     int32   xdim       342
     int32   hdim       512
     int32   ydim       311
+    int32   slices     4
     float32 xmean[xdim]
     float32 xstd[xdim]
     float32 ymean[ydim]
     float32 ystd[ydim]
-    repeat bins times, in this order:
+    repeat slices times, in this order:
         float32 W0[hdim * xdim]
         float32 b0[hdim]
         float32 W1[hdim * hdim]
@@ -35,9 +38,12 @@ Packing layout of ``pfnn_runtime.bin`` (all values little-endian)::
 
 Rows are stored C-order: ``W0[row, col]`` with ``col`` the input feature.
 
-The phase-bin precomputation is bit-identical to the demo-style export in
-``MyPFNN.export.precompute_phase_bins`` (50 uniform bins, cubic parameter
-interpolation, float32 rounding).
+Baking the bins at load time instead of shipping them costs one cubic
+evaluation per weight at startup and keeps the shipped blob at ~9.6 MB
+instead of ~120 MB.  The baked values are bit-identical to those of
+``phase_bins`` because both evaluate the same float64 cubic expression and
+round once to float32; ``_cubic`` below is the reference for that order of
+operations.
 """
 
 import argparse
@@ -124,7 +130,11 @@ def _cubic(y0, y1, y2, y3, mu):
 
 
 def phase_bins(network: dict) -> List[dict]:
-    """50 bins of mixed parameters, exactly like MyPFNN.export.save_phase_bins."""
+    """50 bins of mixed parameters, exactly like MyPFNN.export.save_phase_bins.
+
+    Only used to produce ``pfnn_reference.bin``; the runtime bakes the same
+    numbers on load from the raw slices.
+    """
     W0 = np.asarray(network["L000_W"], dtype=np.float64)
     W1 = np.asarray(network["L001_W"], dtype=np.float64)
     W2 = np.asarray(network["L002_W"], dtype=np.float64)
@@ -165,18 +175,21 @@ def infer_reference(x, phase, bins, xmean, xstd, ymean, ystd):
     return y * ystd + ymean
 
 
-def write_runtime_bin(path, bins, xmean, xstd, ymean, ystd):
+SLICE_KEYS = ("W0", "b0", "W1", "b1", "W2", "b2")
+
+
+def write_runtime_bin(path, slices, xmean, xstd, ymean, ystd):
     path = Path(path)
     with path.open("wb") as f:
-        np.array([0x50464E4E, 2, BINS, XDIM, HDIM, YDIM],
+        np.array([0x50464E4E, 3, BINS, XDIM, HDIM, YDIM, NSLICES],
                  dtype="<i4").tofile(f)
         np.asarray(xmean, dtype="<f4").tofile(f)
         np.asarray(xstd, dtype="<f4").tofile(f)
         np.asarray(ymean, dtype="<f4").tofile(f)
         np.asarray(ystd, dtype="<f4").tofile(f)
-        for b in bins:
-            for key in ("W0", "b0", "W1", "b1", "W2", "b2"):
-                b[key].astype("<f4").tofile(f)
+        for i in range(NSLICES):
+            for key in SLICE_KEYS:
+                np.asarray(slices[key][i], dtype="<f4").tofile(f)
     return path
 
 
@@ -256,29 +269,33 @@ def main(argv=None):
     assert net["L001_W"].shape == (NSLICES, HDIM, HDIM)
     assert net["L002_W"].shape == (NSLICES, YDIM, HDIM)
 
+    expert = {"W0": net["L000_W"], "W1": net["L001_W"], "W2": net["L002_W"],
+              "b0": net["L003_b"], "b1": net["L004_b"], "b2": net["L005_b"]}
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    runtime = write_runtime_bin(args.out / "pfnn_runtime.bin", expert,
+                                xmean, xstd, ymean, ystd)
     bins = phase_bins({k: net[k] for k in
                        ("L000_W", "L001_W", "L002_W",
                         "L003_b", "L004_b", "L005_b")})
-
-    args.out.mkdir(parents=True, exist_ok=True)
-    runtime = write_runtime_bin(args.out / "pfnn_runtime.bin", bins,
-                                xmean, xstd, ymean, ystd)
     reference, ncases = write_reference(
         args.out / "pfnn_reference.bin", bins, xmean, xstd, ymean, ystd,
         args.database)
 
     manifest = {
-        "format": 2,
+        "format": 3,
         "network": {
             "source": str(args.network),
             "bins": BINS,
+            "slices": NSLICES,
             "xdim": XDIM,
             "hdim": HDIM,
             "ydim": YDIM,
             "phase_index": PHASE_INDEX,
             "unit_scale": UNIT_SCALE,
-            "note": "50 uniform phase bins, cubic parameter mixing; "
-                    "nearest-bin lookup at runtime",
+            "note": "4 raw expert slices; 50 uniform phase bins baked in "
+                    "memory on load by cubic parameter mixing; nearest-bin "
+                    "lookup at runtime",
         },
         "normalisation": {
             "xmean": [float(v) for v in xmean],

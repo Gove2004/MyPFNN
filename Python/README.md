@@ -176,8 +176,9 @@ py -3.13 -m venv .venv
 
 ## 导出到 Unity
 
-Unity 不读 `network.npz` 或 300 个独立 bin，而是读一个包含 50 个预计算
-phase bin 的二进制文件、一个参考输入输出集合和一个 manifest：
+Unity 不读 `network.npz` 或 300 个独立 bin，而是读一个包含四组专家权重切片
+的二进制文件、一个参考输入输出集合和一个 manifest（50 个 phase bin 由 Unity
+在加载时烘焙）：
 
 ```bash
 cd Python
@@ -194,13 +195,14 @@ Unity 重新 Play 即可（关节顺序未变时不需要重建场景）。
 
 ```
 int32 magic = 0x50464E4E ("PFNN")
-int32 version = 2
-int32 bins = 50, xdim = 342, hdim = 512, ydim = 311
+int32 version = 3
+int32 bins = 50, xdim = 342, hdim = 512, ydim = 311, slices = 4
 float32 xmean[342], xstd[342], ymean[311], ystd[311]
-repeat 50 times: W0, b0, W1, b1, W2, b2
+repeat 4 times: W0, b0, W1, b1, W2, b2
 ```
 
-Unity 侧按 `floor(phase * 50)` 选择最近的 bin，做归一化 → W0 → ELU →
+Unity 侧从四组切片烘焙出 50 个 bin（float64 三次插值、单次 float32 取整），
+之后按 `floor(phase * 50)` 选择最近的 bin，做归一化 → W0 → ELU →
 W1 → ELU → W2 → 反归一化。
 
 ## 验证

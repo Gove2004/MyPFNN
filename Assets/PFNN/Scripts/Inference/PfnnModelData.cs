@@ -1,7 +1,10 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.IO.MemoryMappedFiles;
+using Unity.Burst;
 using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 
 namespace PFNNDemo.Inference
@@ -15,11 +18,14 @@ namespace PFNNDemo.Inference
     public sealed class PfnnModelData : IDisposable
     {
         public const int Bins = 50;
+        /// <summary>Expert weight sets shipped in the file; the phase bins
+        /// are baked from these on load.</summary>
+        public const int Slices = 4;
         public const int XDim = 342;
         public const int HDim = 512;
         public const int YDim = 311;
         public const uint Magic = 0x50464E4E;
-        public const int Version = 2;
+        public const int Version = 3;
 
         public readonly NativeArray<float> XMean;
         public readonly NativeArray<float> XStd;
@@ -33,7 +39,8 @@ namespace PFNNDemo.Inference
         public readonly NativeArray<float> W2;
         public readonly NativeArray<float> B2;
 
-        public long ByteLength { get; }
+        /// <summary>Wall time spent baking the phase bins in <see cref="Load"/>.</summary>
+        public long BakeMilliseconds { get; private set; }
 
         private bool _disposed;
 
@@ -42,12 +49,10 @@ namespace PFNNDemo.Inference
             NativeArray<float> yMean, NativeArray<float> yStd,
             NativeArray<float> w0, NativeArray<float> b0,
             NativeArray<float> w1, NativeArray<float> b1,
-            NativeArray<float> w2, NativeArray<float> b2,
-            long byteLength)
+            NativeArray<float> w2, NativeArray<float> b2)
         {
             XMean = xMean; XStd = xStd; YMean = yMean; YStd = yStd;
             W0 = w0; B0 = b0; W1 = w1; B1 = b1; W2 = w2; B2 = b2;
-            ByteLength = byteLength;
         }
 
         public static PfnnModelData Load(string path)
@@ -57,7 +62,7 @@ namespace PFNNDemo.Inference
             using var view = mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
 
             long length = view.Capacity;
-            var header = new int[6];
+            var header = new int[7];
             view.ReadArray(0, header, 0, header.Length);
             long offset = sizeof(int) * header.Length;
 
@@ -65,17 +70,19 @@ namespace PFNNDemo.Inference
                 throw new InvalidDataException("pfnn_runtime.bin: bad magic");
             if (header[1] != Version ||
                 header[2] != Bins || header[3] != XDim ||
-                header[4] != HDim || header[5] != YDim)
+                header[4] != HDim || header[5] != YDim || header[6] != Slices)
             {
                 throw new InvalidDataException(
                     $"pfnn_runtime.bin: unsupported layout v{header[1]} " +
-                    $"{header[2]}x{header[3]}x{header[4]}x{header[5]}");
+                    $"{header[2]}x{header[3]}x{header[4]}x{header[5]}x{header[6]}");
             }
 
             NativeArray<float> xMean = default, xStd = default;
             NativeArray<float> yMean = default, yStd = default;
             NativeArray<float> w0 = default, b0 = default, w1 = default;
             NativeArray<float> b1 = default, w2 = default, b2 = default;
+            NativeArray<float> s0 = default, sb0 = default, s1 = default;
+            NativeArray<float> sb1 = default, s2 = default, sb2 = default;
             try
             {
                 xMean = ReadArray(view, ref offset, XDim);
@@ -83,38 +90,67 @@ namespace PFNNDemo.Inference
                 yMean = ReadArray(view, ref offset, YDim);
                 yStd = ReadArray(view, ref offset, YDim);
 
-                // The file is bin-major: for each bin, W0/b0/W1/b1/W2/b2 in
-                // that order.  Append each block into its persistent array.
+                // The file is slice-major: for each expert slice, W0/b0/W1/b1/
+                // W2/b2 in that order.  Only these four sets are shipped; the
+                // phase bins the back ends consume are baked below.
+                s0 = Allocate(Slices * HDim * XDim);
+                sb0 = Allocate(Slices * HDim);
+                s1 = Allocate(Slices * HDim * HDim);
+                sb1 = Allocate(Slices * HDim);
+                s2 = Allocate(Slices * YDim * HDim);
+                sb2 = Allocate(Slices * YDim);
+                for (int slice = 0; slice < Slices; slice++)
+                {
+                    ReadInto(view, ref offset, s0, slice * HDim * XDim, HDim * XDim);
+                    ReadInto(view, ref offset, sb0, slice * HDim, HDim);
+                    ReadInto(view, ref offset, s1, slice * HDim * HDim, HDim * HDim);
+                    ReadInto(view, ref offset, sb1, slice * HDim, HDim);
+                    ReadInto(view, ref offset, s2, slice * YDim * HDim, YDim * HDim);
+                    ReadInto(view, ref offset, sb2, slice * YDim, YDim);
+                }
+
                 w0 = Allocate(Bins * HDim * XDim);
                 b0 = Allocate(Bins * HDim);
                 w1 = Allocate(Bins * HDim * HDim);
                 b1 = Allocate(Bins * HDim);
                 w2 = Allocate(Bins * YDim * HDim);
                 b2 = Allocate(Bins * YDim);
-                for (int bin = 0; bin < Bins; bin++)
-                {
-                    ReadInto(view, ref offset, w0, bin * HDim * XDim, HDim * XDim);
-                    ReadInto(view, ref offset, b0, bin * HDim, HDim);
-                    ReadInto(view, ref offset, w1, bin * HDim * HDim, HDim * HDim);
-                    ReadInto(view, ref offset, b1, bin * HDim, HDim);
-                    ReadInto(view, ref offset, w2, bin * YDim * HDim, YDim * HDim);
-                    ReadInto(view, ref offset, b2, bin * YDim, YDim);
-                }
             }
             catch
             {
-                DisposeIfCreated(xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2);
+                DisposeIfCreated(xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2,
+                                 s0, sb0, s1, sb1, s2, sb2);
                 throw;
             }
 
             if (offset > length)
             {
-                DisposeIfCreated(xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2);
+                DisposeIfCreated(xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2,
+                                 s0, sb0, s1, sb1, s2, sb2);
                 throw new InvalidDataException("pfnn_runtime.bin: truncated");
             }
 
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                BakeBins(s0, sb0, s1, sb1, s2, sb2, w0, b0, w1, b1, w2, b2);
+            }
+            catch
+            {
+                DisposeIfCreated(xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2,
+                                 s0, sb0, s1, sb1, s2, sb2);
+                throw;
+            }
+            watch.Stop();
+            // The slices only exist to be baked; releasing them keeps the
+            // steady-state footprint at the bins alone.
+            DisposeIfCreated(s0, sb0, s1, sb1, s2, sb2);
+
             var data = new PfnnModelData(
-                xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2, length);
+                xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2)
+            {
+                BakeMilliseconds = watch.ElapsedMilliseconds,
+            };
             try
             {
                 data.Validate();
@@ -146,7 +182,7 @@ namespace PFNNDemo.Inference
             NativeArray<float> destination, int destinationOffset, int count)
         {
             // One temporary block at a time: the largest is a 512x512 matrix,
-            // so managed peak memory stays ~1 MB rather than the full 120 MB.
+            // so no managed copy of the whole file is ever allocated.
             var temp = new float[count];
             view.ReadArray(offset, temp, 0, count);
             offset += (long)count * sizeof(float);
@@ -164,6 +200,86 @@ namespace PFNNDemo.Inference
             {
                 if (!(YStd[i] > 1e-12f) || float.IsNaN(YMean[i]))
                     throw new InvalidDataException($"Y normalisation invalid at {i}");
+            }
+        }
+
+        /// <summary>Bakes the <see cref="Bins"/> phase bins from the
+        /// <see cref="Slices"/> expert weight sets.  A bin is the cubic
+        /// parameter blend of four consecutive slices, evaluated in float64
+        /// and rounded once to float32 - the same order of operations as
+        /// <c>export_unity._cubic</c>, so the values match a precomputed
+        /// export bit for bit.</summary>
+        private static void BakeBins(
+            NativeArray<float> s0, NativeArray<float> sb0,
+            NativeArray<float> s1, NativeArray<float> sb1,
+            NativeArray<float> s2, NativeArray<float> sb2,
+            NativeArray<float> w0, NativeArray<float> b0,
+            NativeArray<float> w1, NativeArray<float> b1,
+            NativeArray<float> w2, NativeArray<float> b2)
+        {
+            JobHandle handle = default;
+            for (int bin = 0; bin < Bins; bin++)
+            {
+                double pscale = Slices * ((double)bin / Bins);
+                double mu = pscale - Math.Floor(pscale);
+                int k1 = (int)pscale % Slices;
+                int k0 = (k1 + Slices - 1) % Slices;
+                int k2 = (k1 + 1) % Slices;
+                int k3 = (k1 + 2) % Slices;
+
+                handle = ScheduleBlend(s0, w0, HDim * XDim, bin, k0, k1, k2, k3, mu, handle);
+                handle = ScheduleBlend(sb0, b0, HDim, bin, k0, k1, k2, k3, mu, handle);
+                handle = ScheduleBlend(s1, w1, HDim * HDim, bin, k0, k1, k2, k3, mu, handle);
+                handle = ScheduleBlend(sb1, b1, HDim, bin, k0, k1, k2, k3, mu, handle);
+                handle = ScheduleBlend(s2, w2, YDim * HDim, bin, k0, k1, k2, k3, mu, handle);
+                handle = ScheduleBlend(sb2, b2, YDim, bin, k0, k1, k2, k3, mu, handle);
+            }
+            handle.Complete();
+        }
+
+        private static JobHandle ScheduleBlend(
+            NativeArray<float> source, NativeArray<float> bins, int count, int bin,
+            int k0, int k1, int k2, int k3, double mu, JobHandle dependency)
+        {
+            var job = new BlendBinsJob
+            {
+                Source = source,
+                Destination = bins.GetSubArray(bin * count, count),
+                Count = count,
+                K0 = k0,
+                K1 = k1,
+                K2 = k2,
+                K3 = k3,
+                Mu = mu,
+            };
+            return job.Schedule(count, 32, dependency);
+        }
+
+        /// <summary>Elementwise cubic blend of four expert slices into one
+        /// phase bin.  Deterministic float mode forbids FMA contraction and
+        /// reassociation, so the float64 result matches the Python reference
+        /// exactly before the single float32 rounding.</summary>
+        [BurstCompile(FloatMode = FloatMode.Deterministic)]
+        private struct BlendBinsJob : IJobParallelFor
+        {
+            [ReadOnly] public NativeArray<float> Source;
+            [WriteOnly] public NativeArray<float> Destination;
+            public int Count;
+            public int K0, K1, K2, K3;
+            public double Mu;
+
+            public void Execute(int i)
+            {
+                double y0 = Source[K0 * Count + i];
+                double y1 = Source[K1 * Count + i];
+                double y2 = Source[K2 * Count + i];
+                double y3 = Source[K3 * Count + i];
+
+                double blend =
+                    ((((-0.5 * y0 + 1.5 * y1) - 1.5 * y2) + 0.5 * y3) * Mu * Mu * Mu) +
+                    ((((y0 - 2.5 * y1) + 2.0 * y2) - 0.5 * y3) * Mu * Mu) +
+                    ((-0.5 * y0 + 0.5 * y2) * Mu);
+                Destination[i] = (float)(blend + y1);
             }
         }
 
