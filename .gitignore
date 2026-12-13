@@ -1,0 +1,156 @@
+# =============================================================================
+# MyPFNN .gitignore
+#
+# 目标：只跟踪手写源码、Unity 源资产和必要配置；忽略 Unity/Python 生成物、
+# IDE 缓存、构建产物，以及可再生成或体积过大的离线数据。
+#
+# 重要：
+#   1. Assets/ 下的 *.meta 必须提交，绝对不要忽略，否则 Unity 引用会丢失。
+#   2. Assets/StreamingAssets/PFNN/*.bin 是 Demo 运行必需的模型资产（约
+#      120 MB），因此没有加入忽略。若要推送到 GitHub，单文件超过 100 MB，
+#      请先启用 Git LFS：
+#          git lfs track "Assets/StreamingAssets/PFNN/*.bin"
+#      再提交生成的 .gitattributes。
+#   3. Python/Data、Python/Output 的大部分和 Python/Orignal 体积很大，
+#      默认不入库；需要分发时请用 Git LFS 或发布 Release 资产。
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Unity 生成的目录（可随时重建）
+# -----------------------------------------------------------------------------
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/[Ee]xportedObj/
+
+# Asset Store 工具与 Rider/JetBrains 生成的插件目录
+/[Aa]ssets/AssetStoreTools*
+/[Aa]ssets/Plugins/Editor/JetBrains*
+
+# -----------------------------------------------------------------------------
+# Unity / IDE 自动生成的项目文件
+# -----------------------------------------------------------------------------
+*.csproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.unityproj
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# -----------------------------------------------------------------------------
+# IDE 与编辑器状态
+# -----------------------------------------------------------------------------
+.vs/
+.idea/
+.vscode/
+*.code-workspace
+*.sublime-project
+*.sublime-workspace
+
+# -----------------------------------------------------------------------------
+# 操作系统与临时文件
+# -----------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*~
+*.swp
+*.swo
+*.tmp
+*.bak
+*.orig
+*.rej
+sysinfo.txt
+*.stackdump
+crashlytics-build.properties
+
+# -----------------------------------------------------------------------------
+# 构建/导出二进制（Build/ 已被整体忽略，这里防止散落文件被误提交）
+# -----------------------------------------------------------------------------
+*.apk
+*.aab
+*.ipa
+*.app
+*.unitypackage
+
+# -----------------------------------------------------------------------------
+# Python 环境与缓存
+# -----------------------------------------------------------------------------
+/Python/.venv/
+/Python/venv/
+/Python/env/
+__pycache__/
+*.py[cod]
+*$py.class
+/Python/.pytest_cache/
+/Python/.mypy_cache/
+/Python/.ruff_cache/
+/Python/.coverage
+/Python/.coverage.*
+/Python/htmlcov/
+/Python/**/*.egg-info/
+/Python/build/
+/Python/dist/
+.ipynb_checkpoints/
+
+# 本地环境变量/密钥（示例文件仍可提交）
+.env
+.env.*
+!.env.example
+
+# -----------------------------------------------------------------------------
+# 离线管线的大体积数据与参考副本
+#
+# Data/raw 是原始动作与高度图（约 1.1 GB，管线输入）；
+# patches/database/validation 是生成物（合计约 23 GB）。
+# 默认全部不入库，避免仓库膨胀到几十 GB；需要复现训练时请用 Git LFS 或
+# 单独分发数据包，命令见 Python/README.md。
+#
+# 如果希望把 Data/raw 也纳入版本库（建议配合 Git LFS），删除下面的
+# /Python/Data/，改为只忽略生成目录：
+#   /Python/Data/patches/
+#   /Python/Data/database/
+#   /Python/Data/validation/
+# -----------------------------------------------------------------------------
+/Python/Data/
+
+# 原版 PFNN 代码与动作数据参考副本（约 1.3 GB，不参与构建和训练）
+/Python/Orignal/
+
+# -----------------------------------------------------------------------------
+# Python 训练产物
+#
+# Output 下大部分是日志、checkpoints 和 300 个 phase bin（约 151 MB），
+# 但最终 network.npz（约 9 MB）和 norm.npz 是重新导出的最小模型源，
+# 因此单独放行这两个文件。
+# -----------------------------------------------------------------------------
+/Python/Output/*
+!/Python/Output/network/
+/Python/Output/network/*
+!/Python/Output/network/pfnn/
+/Python/Output/network/pfnn/*
+!/Python/Output/network/pfnn/network.npz
+!/Python/Output/network/pfnn/norm.npz
+
+# -----------------------------------------------------------------------------
+# 其他常见产物
+# -----------------------------------------------------------------------------
+*.log
