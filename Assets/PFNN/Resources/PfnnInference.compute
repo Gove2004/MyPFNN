@@ -1,0 +1,72 @@
+// GPU forward pass for the 50 precomputed PFNN phase bins.
+// One thread per output neuron; weights are the same little-endian float
+// arrays exported by pfnn/export_unity.py.  The CPU path in PfnnNetwork.cs
+// remains available as a fallback and for deterministic validation.
+
+#pragma kernel Layer0
+#pragma kernel Layer1
+#pragma kernel Layer2
+
+#define XDIM 342
+#define HDIM 512
+#define YDIM 311
+
+StructuredBuffer<float> InputX;
+StructuredBuffer<float> W0;
+StructuredBuffer<float> B0;
+StructuredBuffer<float> XMean;
+StructuredBuffer<float> XStd;
+StructuredBuffer<float> W1;
+StructuredBuffer<float> B1;
+StructuredBuffer<float> W2;
+StructuredBuffer<float> B2;
+StructuredBuffer<float> YMean;
+StructuredBuffer<float> YStd;
+
+RWStructuredBuffer<float> H0;
+RWStructuredBuffer<float> H1;
+RWStructuredBuffer<float> OutputY;
+
+uint _Bin;
+
+[numthreads(64, 1, 1)]
+void Layer0(uint3 id : SV_DispatchThreadID)
+{
+    uint j = id.x;
+    if (j >= HDIM) return;
+
+    uint wbase = _Bin * HDIM * XDIM + j * XDIM;
+    float sum = B0[_Bin * HDIM + j];
+    [loop] for (uint i = 0; i < XDIM; i++)
+    {
+        float normalized = (InputX[i] - XMean[i]) / XStd[i];
+        sum += W0[wbase + i] * normalized;
+    }
+    H0[j] = sum > 0.0 ? sum : exp(min(sum, 0.0)) - 1.0;
+}
+
+[numthreads(64, 1, 1)]
+void Layer1(uint3 id : SV_DispatchThreadID)
+{
+    uint j = id.x;
+    if (j >= HDIM) return;
+
+    uint wbase = _Bin * HDIM * HDIM + j * HDIM;
+    float sum = B1[_Bin * HDIM + j];
+    [loop] for (uint i = 0; i < HDIM; i++)
+        sum += W1[wbase + i] * H0[i];
+    H1[j] = sum > 0.0 ? sum : exp(min(sum, 0.0)) - 1.0;
+}
+
+[numthreads(64, 1, 1)]
+void Layer2(uint3 id : SV_DispatchThreadID)
+{
+    uint j = id.x;
+    if (j >= YDIM) return;
+
+    uint wbase = _Bin * YDIM * HDIM + j * HDIM;
+    float sum = B2[_Bin * YDIM + j];
+    [loop] for (uint i = 0; i < HDIM; i++)
+        sum += W2[wbase + i] * H1[i];
+    OutputY[j] = sum * YStd[j] + YMean[j];
+}
