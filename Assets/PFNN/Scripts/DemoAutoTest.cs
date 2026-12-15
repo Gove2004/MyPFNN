@@ -7,12 +7,13 @@ using UnityEngine;
 namespace PFNNDemo
 {
     /// <summary>
-    /// Deterministic smoke test used for unattended verification: walks,
-    /// jogs, crouches, jumps, bumps, stands, checks the R reset, captures a
-    /// bird's-eye overview and a stair-road close-up of the basin map while
-    /// checking finiteness, terrain contact, boundary walls, gait coverage,
-    /// jump height, phase distance, GPU/CPU agreement and screenshots.
-    /// Enabled with the -pfnnAutotest command line flag and quits with 0/1.
+    /// Deterministic smoke test used for unattended verification: walks, jogs,
+    /// crouches, jumps, bumps, stands, checks the R reset, captures both
+    /// optional skinned characters, a bird's-eye overview and a stair-road
+    /// close-up of the basin map while checking finiteness, terrain contact,
+    /// boundary walls, gait coverage, jump height, phase distance, GPU/CPU
+    /// agreement and screenshots.  Enabled with the -pfnnAutotest command line
+    /// flag and quits with 0/1.
     /// </summary>
     public sealed class DemoAutoTest : MonoBehaviour
     {
@@ -35,6 +36,10 @@ namespace PFNNDemo
             public int mapsTested;
             public float resetDistance;
             public int boundaryWalls;
+            public bool avatarAvailable;
+            public int avatarBones;
+            public bool hertaAvailable;
+            public int hertaBones;
             public float[] gaitCoverage;
             public int screenshots;
             public string[] failures;
@@ -118,6 +123,63 @@ namespace PFNNDemo
                 new Vector3(controller.RootPosition.x, 0f, controller.RootPosition.z),
                 new Vector3(_bootstrap.SpawnPoint.x, 0f, _bootstrap.SpawnPoint.z));
             yield return Capture("07_reset");
+
+            // Optional skinned character, driven by the same joint stream as the
+            // debug skeleton.  Toggled on only for this capture.
+            if (_bootstrap.AvatarAvailable)
+            {
+                bool trajectory = _bootstrap.TrajectoryVisual.Visible;
+                _bootstrap.TrajectoryVisual.Visible = false;
+                _bootstrap.SetSkinnedAvatar(true);
+                yield return Play(new PfnnInput(), 0.5f);
+                yield return Capture("07b_avatar");
+
+                Camera avatarCamera = Camera.main;
+                FollowCamera avatarRig = _bootstrap.CameraRig;
+                if (avatarCamera != null)
+                {
+                    if (avatarRig != null) avatarRig.enabled = false;
+                    Vector3 root = _bootstrap.Controller.RootPosition;
+                    float yaw = _bootstrap.Controller.GetInterpolatedYaw(1f) * Mathf.Rad2Deg;
+                    Quaternion facing = Quaternion.Euler(0f, yaw, 0f);
+                    avatarCamera.transform.position =
+                        root + facing * new Vector3(0f, 0f, 2.4f) + Vector3.up * 1.05f;
+                    avatarCamera.transform.LookAt(root + Vector3.up * 0.78f);
+                    yield return Capture("07c_avatar_front");
+                    if (avatarRig != null) avatarRig.enabled = true;
+                }
+                _bootstrap.SetSkinnedAvatar(false);
+                _bootstrap.TrajectoryVisual.Visible = trajectory;
+            }
+
+            // Optional MMD character, retargeted onto the MMD deform bones.
+            // Walked while visible so the leg chain shows up in the capture, then
+            // a close front shot for the face cards and hat materials.
+            if (_bootstrap.HertaAvailable)
+            {
+                bool trajectory = _bootstrap.TrajectoryVisual.Visible;
+                _bootstrap.TrajectoryVisual.Visible = false;
+                _bootstrap.SetHerta(true);
+                yield return Play(new PfnnInput { MoveDirection = Vector3.forward }, 0.9f);
+                yield return Capture("07d_herta");
+
+                Camera hertaCamera = Camera.main;
+                FollowCamera hertaRig = _bootstrap.CameraRig;
+                if (hertaCamera != null)
+                {
+                    if (hertaRig != null) hertaRig.enabled = false;
+                    Vector3 root = _bootstrap.Controller.RootPosition;
+                    float yaw = _bootstrap.Controller.GetInterpolatedYaw(1f) * Mathf.Rad2Deg;
+                    Quaternion facing = Quaternion.Euler(0f, yaw, 0f);
+                    hertaCamera.transform.position =
+                        root + facing * new Vector3(0f, 0f, 2.1f) + Vector3.up * 0.95f;
+                    hertaCamera.transform.LookAt(root + Vector3.up * 0.72f);
+                    yield return Capture("07e_herta_front");
+                    if (hertaRig != null) hertaRig.enabled = true;
+                }
+                _bootstrap.SetHerta(false);
+                _bootstrap.TrajectoryVisual.Visible = trajectory;
+            }
 
             // Bird's-eye capture of the whole basin: high west/north/south
             // rim, low central/east village, terraced SW road, fog off.
@@ -251,6 +313,11 @@ namespace PFNNDemo
         private Report BuildReport(PfnnController controller, int mapsTested,
                                    int boundaryWalls)
         {
+            // 11 base shots plus two per available skinned character.
+            int expectedShots = 11
+                + (_bootstrap.AvatarAvailable ? 2 : 0)
+                + (_bootstrap.HertaAvailable ? 2 : 0);
+
             if (_nonFinite) _failures.Add("non-finite joint state");
             if (!float.IsFinite(controller.Phase)) _failures.Add("phase is not finite");
             if (_phaseTravelled < 2.0f) _failures.Add($"phase advanced only {_phaseTravelled:F2} cycles");
@@ -258,7 +325,14 @@ namespace PFNNDemo
             if (_maxSpeed < 1.0f) _failures.Add($"max speed only {_maxSpeed:F2} m/s");
             if (_maxTerrainError > 0.15f) _failures.Add($"terrain error {_maxTerrainError:F3} m");
             if (_maxJointDistance > 8f) _failures.Add($"joint drifted {_maxJointDistance:F2} m");
-            if (_screenshots < 11) _failures.Add($"captured only {_screenshots} screenshots");
+            if (_screenshots < expectedShots)
+                _failures.Add($"captured only {_screenshots} of {expectedShots} screenshots");
+            if (!_bootstrap.AvatarAvailable) _failures.Add("skinned avatar unavailable");
+            else if (_bootstrap.Avatar.BoneCount != PfnnController.JointCount)
+                _failures.Add($"skinned avatar has {_bootstrap.Avatar.BoneCount} bones");
+            if (!_bootstrap.HertaAvailable) _failures.Add("Herta avatar unavailable");
+            else if (_bootstrap.HertaBoneCount < 12)
+                _failures.Add($"Herta avatar has {_bootstrap.HertaBoneCount} bones");
             if (_bootstrap.MaxJumpHeight < 0.30f)
                 _failures.Add($"jump height only {_bootstrap.MaxJumpHeight:F2} m");
             if (_resetDistance > 0.75f)
@@ -293,6 +367,10 @@ namespace PFNNDemo
                 mapsTested = mapsTested,
                 resetDistance = _resetDistance,
                 boundaryWalls = boundaryWalls,
+                avatarAvailable = _bootstrap.AvatarAvailable,
+                avatarBones = _bootstrap.Avatar != null ? _bootstrap.Avatar.BoneCount : 0,
+                hertaAvailable = _bootstrap.HertaAvailable,
+                hertaBones = _bootstrap.HertaBoneCount,
                 gaitCoverage = _gaitCoverage,
                 screenshots = _screenshots,
                 failures = _failures.ToArray(),
