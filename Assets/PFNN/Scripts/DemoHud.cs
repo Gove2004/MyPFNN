@@ -35,6 +35,8 @@ namespace PFNNDemo
 
         private Text _phaseText, _speedText, _backendText, _posText, _airText;
         private Text _backendButtonText, _languageButtonText, _hzLabel, _hzValueText, _statusText;
+        private Text _avatarButtonText;
+        private Button _avatarButton;
         private Text _moveLabel, _moveValueText;
         private Text[] _styleLabels = new Text[PfnnController.StyleCount];
         private Text[] _styleValues = new Text[PfnnController.StyleCount];
@@ -258,7 +260,7 @@ namespace PFNNDemo
         private void BuildSettingsPanel()
         {
             RectTransform panel = MakePanel("Settings", new Vector2(1f, 1f),
-                new Vector2(1f, 1f), new Vector2(-16f, -16f), new Vector2(306f, 310f),
+                new Vector2(1f, 1f), new Vector2(-16f, -16f), new Vector2(306f, 352f),
                 PanelColor);
 
             _settingsTitle = MakeText(panel, "Title", 14f, -10f, 278f, 24f, 17, TextColor);
@@ -272,7 +274,15 @@ namespace PFNNDemo
                                         });
             _backendButtonText = backend.GetComponentInChildren<Text>();
 
-            Button language = MakeButton(panel, "LanguageButton", 14f, -78f, 278f, 30f,
+            _avatarButton = MakeButton(panel, "AvatarButton", 14f, -78f, 278f, 30f,
+                                       "Avatar", () =>
+                                       {
+                                           _bootstrap.ToggleSkinnedAvatar();
+                                           RefreshDynamicLabels();
+                                       });
+            _avatarButtonText = _avatarButton.GetComponentInChildren<Text>();
+
+            Button language = MakeButton(panel, "LanguageButton", 14f, -114f, 278f, 30f,
                                          "中文 / English", () =>
                                          {
                                              SetLanguage(_language == LanguageChinese
@@ -280,10 +290,10 @@ namespace PFNNDemo
                                          });
             _languageButtonText = language.GetComponentInChildren<Text>();
 
-            _moveLabel = MakeText(panel, "MoveLabel", 14f, -116f, 278f, 18f, 12, DimColor);
+            _moveLabel = MakeText(panel, "MoveLabel", 14f, -152f, 278f, 18f, 12, DimColor);
             _moveLabel.text = "Move speed";
 
-            RectTransform speedRoot = MakeRect(panel, "SpeedSlider", 14f, -140f, 278f, 18f);
+            RectTransform speedRoot = MakeRect(panel, "SpeedSlider", 14f, -176f, 278f, 18f);
             Slider speedSlider = BuildSlider(speedRoot, 0f, 1f,
                 TFromSpeed(_bootstrap.MovementSpeed), false);
             speedSlider.onValueChanged.AddListener(value =>
@@ -292,12 +302,12 @@ namespace PFNNDemo
                 RefreshDynamicLabels();
             });
 
-            _moveValueText = MakeText(panel, "MoveValue", 14f, -162f, 278f, 18f, 11, DimColor);
+            _moveValueText = MakeText(panel, "MoveValue", 14f, -198f, 278f, 18f, 11, DimColor);
 
-            _hzLabel = MakeText(panel, "HzLabel", 14f, -186f, 278f, 18f, 12, DimColor);
+            _hzLabel = MakeText(panel, "HzLabel", 14f, -222f, 278f, 18f, 12, DimColor);
             _hzLabel.text = "Render rate";
 
-            RectTransform sliderRoot = MakeRect(panel, "HzSlider", 14f, -210f, 278f, 18f);
+            RectTransform sliderRoot = MakeRect(panel, "HzSlider", 14f, -246f, 278f, 18f);
             Slider slider = BuildSlider(sliderRoot, 30f, 120f, _bootstrap.RenderHz);
             slider.onValueChanged.AddListener(value =>
             {
@@ -305,9 +315,9 @@ namespace PFNNDemo
                 RefreshDynamicLabels();
             });
 
-            _hzValueText = MakeText(panel, "HzValue", 14f, -232f, 278f, 18f, 11, DimColor);
+            _hzValueText = MakeText(panel, "HzValue", 14f, -268f, 278f, 18f, 11, DimColor);
 
-            _inputHint = MakeText(panel, "InputHint", 14f, -258f, 278f, 46f, 10, DimColor);
+            _inputHint = MakeText(panel, "InputHint", 14f, -294f, 278f, 46f, 10, DimColor);
             _inputHint.horizontalOverflow = HorizontalWrapMode.Wrap;
             _inputHint.verticalOverflow = VerticalWrapMode.Truncate;
         }
@@ -403,19 +413,19 @@ namespace PFNNDemo
             _hzLabel.text = T("渲染帧率", "Render rate");
             _languageButtonText.text = _language == LanguageChinese
                 ? "语言：中文" : "Language: English";
-            _inputHint.text = T("步态：WASD / Shift / Ctrl / 空格\nR 重置角色位置",
-                                "Gaits: WASD / Shift / Ctrl / Space\nR reset character position");
+            _inputHint.text = T("步态：WASD / Shift / Ctrl / 空格\nR 重置位置 · V 切换蒙皮角色（骨架 / XN / 黑塔）",
+                                "Gaits: WASD / Shift / Ctrl / Space\n" +
+                                "R reset position · V skinned avatar (skeleton / XN / Herta)");
 
             for (int i = 0; i < _styleLabels.Length; i++)
                 _styleLabels[i].text = _language == LanguageChinese ? StyleNamesZh[i] : StyleNamesEn[i];
 
             _controls1.text = T("WASD 移动 · Shift 慢跑 · Ctrl 蹲伏 · 空格 跳跃 · T 轨迹",
                                 "WASD move · Shift jog · Ctrl crouch · Space jump · T trajectory");
-            _controls2.text = T("鼠标右键环绕 · 滚轮缩放 · R 重置位置 · F1 界面 · F3 语言 · F4 GPU/CPU",
-                                "RMB orbit · wheel zoom · R reset · F1 HUD · F3 language · F4 GPU/CPU");
+            _controls2.text = T("鼠标右键环绕 · 滚轮缩放 · R 重置位置 · V 蒙皮 · F1 界面 · F3 语言 · F4 GPU/CPU",
+                                "RMB orbit · wheel zoom · R reset · V skin · F1 HUD · F3 language · F4 GPU/CPU");
             _controls3.text = T("网络固定 60 Hz 步长；渲染滑条只改画面，速度滑条增减模拟步数",
-                                "Fixed 60 Hz steps; the render slider only affects the picture, " +
-                                "the speed slider scales simulated steps");
+                                "Fixed 60 Hz steps; render = FPS, speed = simulated steps");
             RefreshDynamicLabels();
         }
 
@@ -429,6 +439,15 @@ namespace PFNNDemo
             _hzValueText.text = T("渲染", "render") + $" {_bootstrap.RenderHz:F0} Hz · " +
                                 T("模型", "model") + $" {PfnnController.SimulationHz:F0} Hz";
             _moveValueText.text = T("当前", "now") + $" {_bootstrap.MovementSpeed:F2}×";
+
+            bool avatarAvailable = _bootstrap.AvatarAvailable || _bootstrap.HertaAvailable;
+            if (_avatarButton != null) _avatarButton.interactable = avatarAvailable;
+            string avatarMode = _bootstrap.AvatarMode == 1
+                ? "XN"
+                : _bootstrap.AvatarMode == 2 ? T("黑塔", "Herta") : T("关", "Off");
+            _avatarButtonText.text = T("蒙皮角色", "Skinned avatar") + "  " +
+                (avatarAvailable ? avatarMode : T("不可用", "N/A"));
+            _avatarButtonText.color = avatarAvailable ? TextColor : DimColor;
         }
 
         private void Update()

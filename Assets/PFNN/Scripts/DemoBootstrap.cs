@@ -36,6 +36,15 @@ namespace PFNNDemo
         public PfnnController Controller => _controller;
         public FollowCamera CameraRig => _cameraRig;
         public SkeletonView Skeleton => _skeleton;
+        public SkinnedAvatarView Avatar => _avatar;
+        public bool AvatarAvailable => _avatar != null && _avatar.Available;
+        public bool AvatarVisible => _avatar != null && _avatar.Visible;
+        public HertaAvatarView Herta => _herta;
+        public bool HertaAvailable => _herta != null && _herta.Available;
+        public bool HertaVisible => _herta != null && _herta.Visible;
+        public int HertaBoneCount => _herta != null ? _herta.BoneCount : 0;
+        /// <summary>0 = debug skeleton, 1 = XN, 2 = Herta (MMD retarget).</summary>
+        public int AvatarMode => HertaVisible ? 2 : (AvatarVisible ? 1 : 0);
         public TrajectoryRenderer TrajectoryVisual => _trajectory;
         public PfnnNetwork Network => _network;
         public DemoMap[] Maps => maps;
@@ -57,6 +66,8 @@ namespace PFNNDemo
         private PfnnManifest _manifest;
         private PfnnController _controller;
         private SkeletonView _skeleton;
+        private SkinnedAvatarView _avatar;
+        private HertaAvatarView _herta;
         private TrajectoryRenderer _trajectory;
         private FollowCamera _cameraRig;
         private DemoHud _hud;
@@ -184,6 +195,30 @@ namespace PFNNDemo
             _skeleton = new GameObject("Skeleton").AddComponent<SkeletonView>();
             _skeleton.Build(_controller, _actor.transform);
 
+            GameObject avatarPrefab = Resources.Load<GameObject>("Characters/XN/XN_Character");
+            if (avatarPrefab != null)
+            {
+                var avatar = new GameObject("XN Avatar").AddComponent<SkinnedAvatarView>();
+                _avatar = avatar.Build(_controller, _actor.transform, avatarPrefab)
+                    ? avatar : null;
+            }
+            else
+            {
+                Debug.LogWarning("[PFNN] optional XN avatar not found in Resources");
+            }
+
+            GameObject hertaPrefab = Resources.Load<GameObject>("Characters/Herta/Herta");
+            if (hertaPrefab != null)
+            {
+                var herta = new GameObject("Herta Avatar").AddComponent<HertaAvatarView>();
+                _herta = herta.Build(_controller, _actor.transform, hertaPrefab)
+                    ? herta : null;
+            }
+            else
+            {
+                Debug.LogWarning("[PFNN] optional Herta avatar not found in Resources");
+            }
+
             _trajectory = new GameObject("Debug").AddComponent<TrajectoryRenderer>();
             _trajectory.Build(_controller, transform);
             _trajectory.UpdateVisual();
@@ -245,6 +280,62 @@ namespace PFNNDemo
             _network.UseGpu = !_network.UseGpu;
         }
 
+        /// <summary>Cycles the display: debug skeleton → XN → Herta →
+        /// skeleton.  If one of the skinned models is missing its step is
+        /// skipped.</summary>
+        public void ToggleSkinnedAvatar()
+        {
+            if (!AvatarAvailable && !HertaAvailable) return;
+            if (AvatarMode == 0)
+            {
+                if (AvatarAvailable) SetSkinnedAvatar(true);
+                else SetHerta(true);
+            }
+            else if (AvatarMode == 1)
+            {
+                if (HertaAvailable) SetHerta(true);
+                else SetSkinnedAvatar(false);
+            }
+            else
+            {
+                SetHerta(false);
+            }
+        }
+
+        public void SetSkinnedAvatar(bool visible)
+        {
+            if (visible)
+            {
+                if (_avatar == null || !_avatar.Available) return;
+                if (_herta != null) _herta.Visible = false;
+            }
+            else if (_avatar == null)
+            {
+                return;
+            }
+
+            _avatar.Visible = visible;
+            if (_skeleton != null) _skeleton.Visible = !visible && !HertaVisible;
+        }
+
+        /// <summary>Swaps the Herta MMD avatar in or out.  The XN view and the
+        /// debug skeleton are hidden while it is active.</summary>
+        public void SetHerta(bool visible)
+        {
+            if (visible)
+            {
+                if (_herta == null || !_herta.Available) return;
+                if (_avatar != null) _avatar.Visible = false;
+            }
+            else if (_herta == null)
+            {
+                return;
+            }
+
+            _herta.Visible = visible;
+            if (_skeleton != null) _skeleton.Visible = !visible && !AvatarVisible;
+        }
+
         /// <summary>Teleports the character back to the centre spawn and clears
         /// jump/bump/step state.  Bound to R and used by the autotest.</summary>
         public void ResetActor()
@@ -287,6 +378,8 @@ namespace PFNNDemo
                 _trajectory.Visible = !_trajectory.Visible;
             if (keyboard != null && keyboard.rKey.wasPressedThisFrame)
                 ResetActor();
+            if (keyboard != null && keyboard.vKey.wasPressedThisFrame)
+                ToggleSkinnedAvatar();
 
             CurrentInput = UseScriptedInput
                 ? ScriptedInput
@@ -319,6 +412,8 @@ namespace PFNNDemo
             _actor.transform.rotation = Quaternion.Euler(
                 0f, _controller.GetInterpolatedYaw(alpha) * Mathf.Rad2Deg, 0f);
             _skeleton.UpdatePose(alpha, _jump.Offset);
+            if (_avatar != null) _avatar.UpdatePose(alpha, _jump.Offset);
+            if (_herta != null) _herta.UpdatePose(alpha, _jump.Offset);
             _trajectory.UpdateVisual();
         }
 

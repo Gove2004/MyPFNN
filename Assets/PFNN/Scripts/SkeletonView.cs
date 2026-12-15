@@ -15,7 +15,7 @@ namespace PFNNDemo
         private LineRenderer[] _bones;
         private Transform[] _joints;
         private Material _jointMaterial;
-        private float _jointScale = 1f;
+        private bool _visible = true;
 
         private static readonly Color SpineColor = new Color(1.00f, 0.78f, 0.30f);
         private static readonly Color LeftLegColor = new Color(0.32f, 0.62f, 1.00f);
@@ -24,12 +24,17 @@ namespace PFNNDemo
         private static readonly Color RightArmColor = new Color(0.95f, 0.55f, 0.38f);
         private static readonly Color HeadColor = new Color(0.95f, 0.95f, 1.00f);
 
+        public bool Visible
+        {
+            get => _visible;
+            set { _visible = value; gameObject.SetActive(value); }
+        }
+
         public void Build(PfnnController controller, Transform parent)
         {
             _controller = controller;
             transform.SetParent(parent, false);
             transform.name = "Skeleton";
-            _jointScale = 1f;
 
             int count = controller.JointNames.Length;
             _bones = new LineRenderer[count];
@@ -121,7 +126,7 @@ namespace PFNNDemo
         /// root (which stays on the terrain for phase/trajectory sampling).</summary>
         public void UpdatePose(float alpha, float lift = 0f)
         {
-            if (_controller == null) return;
+            if (!_visible || _controller == null) return;
             Vector3 rise = Vector3.up * lift;
             int count = _controller.JointNames.Length;
 
@@ -143,13 +148,6 @@ namespace PFNNDemo
                 line.SetPosition(0, parentWorld);
                 line.SetPosition(1, world);
             }
-        }
-
-        public void SetJointScale(float scale)
-        {
-            _jointScale = Mathf.Clamp(scale, 0.4f, 2.5f);
-            for (int i = 0; i < _joints.Length; i++)
-                _joints[i].localScale = Vector3.one * RadiusForJoint(i) * 2f * _jointScale;
         }
 
         private void OnDestroy()
