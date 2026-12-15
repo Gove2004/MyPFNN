@@ -30,7 +30,6 @@ namespace PFNNDemo
         }
 
         public Vector3 RootPosition => Positions[RootIndex];
-        public Vector3 RootDirection => Directions[RootIndex];
         public float RootYaw => YawOf(Directions[RootIndex]);
 
         public static float YawOf(Vector3 dir)
@@ -99,16 +98,6 @@ namespace PFNNDemo
             return Matrix4x4.TRS(Positions[index],
                 Quaternion.LookRotation(Directions[index], Vector3.up),
                 Vector3.one);
-        }
-
-        public Vector3 SamplePosition(int sample)
-        {
-            return Positions[Mathf.Clamp(sample * Density, 0, PointCount - 1)];
-        }
-
-        public Vector3 SampleDirection(int sample)
-        {
-            return Directions[Mathf.Clamp(sample * Density, 0, PointCount - 1)];
         }
     }
 }
