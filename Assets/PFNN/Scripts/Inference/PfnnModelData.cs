@@ -17,7 +17,11 @@ namespace PFNNDemo.Inference
     /// </summary>
     public sealed class PfnnModelData : IDisposable
     {
-        public const int Bins = 50;
+        /// <summary>Bin count written by the exporter; used when the caller
+        /// does not request a different count at load time.</summary>
+        public const int DefaultBins = 50;
+        public const int MinBins = 1;
+        public const int MaxBins = 128;
         /// <summary>Expert weight sets shipped in the file; the phase bins
         /// are baked from these on load.</summary>
         public const int Slices = 4;
@@ -26,6 +30,10 @@ namespace PFNNDemo.Inference
         public const int YDim = 311;
         public const uint Magic = 0x50464E4E;
         public const int Version = 3;
+
+        /// <summary>Number of phase bins baked from the expert slices for
+        /// this instance.  Chosen at load time, not fixed by the file.</summary>
+        public int Bins { get; }
 
         public readonly NativeArray<float> XMean;
         public readonly NativeArray<float> XStd;
@@ -49,13 +57,17 @@ namespace PFNNDemo.Inference
             NativeArray<float> yMean, NativeArray<float> yStd,
             NativeArray<float> w0, NativeArray<float> b0,
             NativeArray<float> w1, NativeArray<float> b1,
-            NativeArray<float> w2, NativeArray<float> b2)
+            NativeArray<float> w2, NativeArray<float> b2,
+            int bins)
         {
             XMean = xMean; XStd = xStd; YMean = yMean; YStd = yStd;
             W0 = w0; B0 = b0; W1 = w1; B1 = b1; W2 = w2; B2 = b2;
+            Bins = bins;
         }
 
-        public static PfnnModelData Load(string path)
+        /// <summary>Loads the four expert slices and bakes <paramref name="bins"/>
+        /// phase bins.  Pass 0 to use the bin count stored in the file header.</summary>
+        public static PfnnModelData Load(string path, int bins = 0)
         {
             using var mmf = MemoryMappedFile.CreateFromFile(
                 path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
@@ -69,13 +81,20 @@ namespace PFNNDemo.Inference
             if (header[0] != unchecked((int)Magic))
                 throw new InvalidDataException("pfnn_runtime.bin: bad magic");
             if (header[1] != Version ||
-                header[2] != Bins || header[3] != XDim ||
-                header[4] != HDim || header[5] != YDim || header[6] != Slices)
+                header[3] != XDim || header[4] != HDim ||
+                header[5] != YDim || header[6] != Slices)
             {
                 throw new InvalidDataException(
                     $"pfnn_runtime.bin: unsupported layout v{header[1]} " +
                     $"{header[2]}x{header[3]}x{header[4]}x{header[5]}x{header[6]}");
             }
+            if (header[2] < MinBins || header[2] > MaxBins)
+                throw new InvalidDataException(
+                    $"pfnn_runtime.bin: bad default bin count {header[2]}");
+            if (bins == 0) bins = header[2];
+            if (bins < MinBins || bins > MaxBins)
+                throw new ArgumentOutOfRangeException(nameof(bins),
+                    $"phase bins must be {MinBins}..{MaxBins}");
 
             NativeArray<float> xMean = default, xStd = default;
             NativeArray<float> yMean = default, yStd = default;
@@ -109,12 +128,12 @@ namespace PFNNDemo.Inference
                     ReadInto(view, ref offset, sb2, slice * YDim, YDim);
                 }
 
-                w0 = Allocate(Bins * HDim * XDim);
-                b0 = Allocate(Bins * HDim);
-                w1 = Allocate(Bins * HDim * HDim);
-                b1 = Allocate(Bins * HDim);
-                w2 = Allocate(Bins * YDim * HDim);
-                b2 = Allocate(Bins * YDim);
+                w0 = Allocate(bins * HDim * XDim);
+                b0 = Allocate(bins * HDim);
+                w1 = Allocate(bins * HDim * HDim);
+                b1 = Allocate(bins * HDim);
+                w2 = Allocate(bins * YDim * HDim);
+                b2 = Allocate(bins * YDim);
             }
             catch
             {
@@ -133,7 +152,7 @@ namespace PFNNDemo.Inference
             var watch = Stopwatch.StartNew();
             try
             {
-                BakeBins(s0, sb0, s1, sb1, s2, sb2, w0, b0, w1, b1, w2, b2);
+                BakeBins(s0, sb0, s1, sb1, s2, sb2, w0, b0, w1, b1, w2, b2, bins);
             }
             catch
             {
@@ -147,7 +166,7 @@ namespace PFNNDemo.Inference
             DisposeIfCreated(s0, sb0, s1, sb1, s2, sb2);
 
             var data = new PfnnModelData(
-                xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2)
+                xMean, xStd, yMean, yStd, w0, b0, w1, b1, w2, b2, bins)
             {
                 BakeMilliseconds = watch.ElapsedMilliseconds,
             };
@@ -203,24 +222,25 @@ namespace PFNNDemo.Inference
             }
         }
 
-        /// <summary>Bakes the <see cref="Bins"/> phase bins from the
+        /// <summary>Bakes <paramref name="bins"/> phase bins from the
         /// <see cref="Slices"/> expert weight sets.  A bin is the cubic
         /// parameter blend of four consecutive slices, evaluated in float64
         /// and rounded once to float32 - the same order of operations as
-        /// <c>export_unity._cubic</c>, so the values match a precomputed
-        /// export bit for bit.</summary>
+        /// <c>export_unity._cubic</c>, so the default 50 bins match the
+        /// precomputed export bit for bit.</summary>
         private static void BakeBins(
             NativeArray<float> s0, NativeArray<float> sb0,
             NativeArray<float> s1, NativeArray<float> sb1,
             NativeArray<float> s2, NativeArray<float> sb2,
             NativeArray<float> w0, NativeArray<float> b0,
             NativeArray<float> w1, NativeArray<float> b1,
-            NativeArray<float> w2, NativeArray<float> b2)
+            NativeArray<float> w2, NativeArray<float> b2,
+            int bins)
         {
             JobHandle handle = default;
-            for (int bin = 0; bin < Bins; bin++)
+            for (int bin = 0; bin < bins; bin++)
             {
-                double pscale = Slices * ((double)bin / Bins);
+                double pscale = Slices * ((double)bin / bins);
                 double mu = pscale - Math.Floor(pscale);
                 int k1 = (int)pscale % Slices;
                 int k0 = (k1 + Slices - 1) % Slices;
@@ -283,7 +303,7 @@ namespace PFNNDemo.Inference
             }
         }
 
-        public static int BinForPhase(float phase)
+        public int BinForPhase(float phase)
         {
             if (float.IsNaN(phase)) return 0;
             phase -= Mathf.Floor(phase);

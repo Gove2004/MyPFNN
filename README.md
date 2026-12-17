@@ -4,7 +4,8 @@ PFNN（Phase-Functioned Neural Network，相位函数神经网络）的独立重
 PyTorch 离线数据/训练管线 + Unity 6 实时角色控制 Demo。
 
 项目不依赖 Sentis、ONNX 或任何推理插件。导出的 4 组专家权重在加载时烘焙成
-50 个 phase bin，由自定义 ComputeShader 或 Burst 编译的并行 CPU 作业直接消费。
+N 个 phase bin（默认 50，可在 `DemoBootstrap` 的 Inspector 参数 `phaseBins`
+里调整为 1–128），由自定义 ComputeShader 或 Burst 编译的并行 CPU 作业直接消费。
 打开播放器就能用键鼠控制角色在 25×25 m 的山间盆地里行走、慢跑、蹲伏、跳跃、
 撞开障碍和爬台阶山路，并实时查看相位、步态权重、推理耗时等遥测。默认显示
 31 关节调试骨架，按 V 或点右侧按钮可在调试骨架、`XN_Character.fbx` 蒙皮角色
@@ -15,9 +16,9 @@ PyTorch 离线数据/训练管线 + Unity 6 实时角色控制 Demo。
 想重训练，直接看第 10 节。Python 管线的完整细节另见
 [Python/README.md](Python/README.md)。
 
-当前版本（2026-12）的关键状态：单张 25×25 m 封闭盆地、1 栋房子、无中央木箱、
-0.12 m 一级的密集台阶山路、四道不可见空气墙、可选 31 关节 XN 蒙皮角色与
-14 骨驱动的黑塔 MMD 角色、自动测试共 15 张截图。
+当前版本（2026-12）的关键状态：单张 25×25 m 封闭盆地、0.12 m 一级的密集台阶
+山路、四道不可见空气墙、可调 phase bin 数、平行的 XN / 黑塔两套蒙皮角色视图
+（31 关节与 12+ 骨映射）、自动测试共 15 张截图。
 
 ## 目录
 
@@ -55,9 +56,9 @@ PyTorch 离线数据/训练管线 + Unity 6 实时角色控制 Demo。
    组关节位置重定向到可选的 XN 蒙皮角色与黑塔 MMD 角色；负责输入、轨迹预测、
    步态混合、相位推进、根节点碰撞、跳跃、地形贴合、相机、HUD 和自动测试。
 
-原始 `E:\Projects\Unity\PFNN` 是 Unity 2022 的参考 Demo，只用于对照算法与
-数据，本工程不修改它；`Python/Orignal/` 是原版 Python 代码与动作数据的只读
-参考副本，管线和 Unity 都不依赖它。
+远端的原版 PFNN Unity 2022 Demo 只用于对照算法与数据（不在本仓库内）；
+`Python/Orignal/` 是原版 Python 代码与动作数据的只读参考副本，管线和 Unity
+都不依赖它。
 
 ### 1.3 为什么不直接用 Sentis / ONNX
 
@@ -108,7 +109,7 @@ MyPFNN/
 │  │  ├─ Scripts/                 运行时 C#（程序集 PFNNDemo.Runtime）
 │  │  ├─ Editor/                  编辑器工具（程序集 PFNNDemo.Editor）
 │  │  ├─ Resources/               世界地形、GPU kernel、Characters/XN 与 Herta 角色资源
-│  │  ├─ Materials/               Terrain/Sky/Building/Roof
+│  │  ├─ Materials/               Terrain/Sky
 │  │  ├─ Terrain/                 Grass/Rock 贴图与 TerrainLayer
 │  │  └─ Scenes/PFNN.unity        生成的 Demo 场景
 │  └─ StreamingAssets/PFNN/       运行时权重、参考用例、manifest
@@ -126,29 +127,30 @@ MyPFNN/
 
 | 文件 | 行数量级 | 角色 |
 | --- | --- | --- |
-| `Scripts/DemoBootstrap.cs` | 425 | 场景入口、启动装配、固定步循环、R 重置、三态角色切换 |
+| `Scripts/DemoBootstrap.cs` | 407 | 场景入口、启动装配、固定步循环、R 重置、角色列表切换 |
 | `Scripts/PfnnController.cs` | 450 | 运动状态机：轨迹、步态、相位、根节点、姿态 |
 | `Scripts/Trajectory.cs` | 103 | 111 点轨迹与左右地形采样 |
-| `Scripts/PfnnNetwork.cs` | 258 | 推理门面、后端选择、GPU 自检、参考数据读取 |
-| `Scripts/Inference/PfnnModelData.cs` | 307 | mmap 读四组专家权重、Burst 烘焙 50 个 bin、`NativeArray` 存储、bin 映射 |
+| `Scripts/PfnnNetwork.cs` | 263 | 推理门面、后端选择、GPU 自检、参考数据读取 |
+| `Scripts/Inference/PfnnModelData.cs` | 327 | mmap 读四组专家权重、Burst 烘焙可调数量的 bin、`NativeArray` 存储、bin 映射 |
 | `Scripts/Inference/BurstCpuBackend.cs` | 189 | 三层 Burst `IJobParallelFor` 前向 |
-| `Scripts/Inference/ComputeGpuBackend.cs` | 136 | ComputeBuffer 上传与三 kernel dispatch |
+| `Scripts/Inference/ComputeGpuBackend.cs` | 138 | ComputeBuffer 上传与三 kernel dispatch |
 | `Scripts/Inference/IPfnnInferenceBackend.cs` | 15 | 前向接口 |
-| `Resources/PfnnInference.compute` | 73 | `Layer0/1/2` 三个 kernel |
+| `Resources/PfnnInference.compute` | 72 | `Layer0/1/2` 三个 kernel |
 | `Scripts/App/DemoCommandLine.cs` | 57 | `-pfnn*` 参数解析 |
 | `Scripts/App/DemoKeyboardInput.cs` | 49 | 键盘到相机相对 `PfnnInput` |
 | `Scripts/App/JumpMotion.cs` | 66 | 竖直跳跃积分 |
 | `Scripts/App/BumpSensor.cs` | 52 | 前方障碍探测与短减速 |
 | `Scripts/Input/PfnnInput.cs` | 17 | 每步用户意图 |
 | `Scripts/SkeletonView.cs` | 161 | 31 关节球 + 骨骼线 |
-| `Scripts/SkinnedAvatarView.cs` | 319 | XN 蒙皮角色：骨骼映射、姿态重定向、URP 材质 |
-| `Scripts/HertaAvatarView.cs` | 252 | 黑塔 MMD 角色：14 骨方向重定向、骨盆/腰椎跟随 |
+| `Scripts/AvatarView.cs` | 124 | 蒙皮视图基类：模型实例化、骨骼查找、可见性与材质清理 |
+| `Scripts/XnAvatarView.cs` | 275 | XN 蒙皮角色：31 骨映射、姿态重定向、URP 材质 |
+| `Scripts/HertaAvatarView.cs` | 221 | 黑塔 MMD 角色：14 骨方向重定向、骨盆/腰椎跟随 |
 | `Scripts/TrajectoryRenderer.cs` | 146 | 轨迹线、采样点、目标箭头 |
 | `Scripts/FollowCamera.cs` | 81 | 第三人称环绕相机 |
-| `Scripts/DemoHud.cs` | 499 | 运行时 UGUI、双语、遥测、蒙皮开关 |
-| `Scripts/DemoAutoTest.cs` | 409 | 自动测试与截图 |
-| `Editor/DemoBuilder.cs` | 849 | 地形、材质、光照、建筑、场景、打包 |
-| `Editor/RuntimeValidation.cs` | 164 | 推理与地形校验 |
+| `Scripts/DemoHud.cs` | 500 | 运行时 UGUI、双语、遥测、蒙皮开关 |
+| `Scripts/DemoAutoTest.cs` | 403 | 自动测试与截图 |
+| `Editor/DemoBuilder.cs` | 783 | 地形、材质、光照、场景、打包 |
+| `Editor/RuntimeValidation.cs` | 177 | 推理与地形校验 |
 
 ## 3. 快速开始
 
@@ -162,10 +164,10 @@ MyPFNN/
 3. 右侧面板可调移动速度和渲染帧率，也可循环切换调试骨架 / XN / 黑塔；F1 隐藏
    HUD，F3 切换语言，F4 切换 GPU/CPU，V 切换角色显示。
 
-`Build/` 约 309 MB，其中 `Assets/StreamingAssets/PFNN` 的运行时权重只有
-9.6 MB（9.1 MiB）。权重加载 + 烘焙 50 个 bin 约 73–80 ms（烘焙本身 45–51 ms）；
-加上 shader 初始化、GPU 上传和自检，第一次进入场景通常在 0.5 s 左右。播放器
-日志在 Unity 默认的
+`Build/` 约 307 MB，其中 `Assets/StreamingAssets/PFNN` 的运行时权重只有
+9.6 MB（9.1 MiB）。默认 50 bin 时权重加载 + 烘焙约 73–80 ms（烘焙本身
+45–51 ms），bin 越多烘焙越慢；加上 shader 初始化、GPU 上传和自检，第一次
+进入场景通常在 0.5 s 左右。播放器日志在 Unity 默认的
 `%USERPROFILE%\AppData\LocalLow\<公司>\<产品>\Player.log`。
 
 可选命令行参数：
@@ -193,7 +195,7 @@ Build\MyPFNN.exe -pfnnSpeed 10
 
 首次导入需要编译着色器，通常几分钟。`Assets/StreamingAssets/PFNN/` 下的
 `pfnn_runtime.bin`、`pfnn_reference.bin`、`pfnn_manifest.json` 是运行时数据，
-不要删除或移动。场景本身只包含地形、天空、雾、光照、1 栋房子和空气墙；
+不要删除或移动。场景本身只包含地形、天空、雾、光照和空气墙；
 角色、骨架、蒙皮模型、相机 rig、HUD 和轨迹都在运行时由 `DemoBootstrap` 创建。
 
 ### 3.3 只关心运行 / 只关心训练
@@ -216,7 +218,7 @@ Build\MyPFNN.exe -pfnnSpeed 10
 | Ctrl（左/右） | 蹲伏（Crouch） |
 | Space | 跳跃；触发后按抛物线运动，空中不能二段跳 |
 | 鼠标右键拖动 | 环绕相机；水平灵敏度 0.22，垂直 0.16 |
-| 滚轮 | 缩放；每格 0.6 m，范围 2.2–11 m，默认 5.5 m |
+| 滚轮 | 缩放；每格 0.6 m，范围 1.0–10 m，默认 5.5 m |
 | T | 显示/隐藏轨迹 |
 | V | 调试骨架 → XN → 黑塔 → 调试骨架 循环切换（也可点右侧按钮） |
 | R | 传送回出生点，并清空跳跃、Bump、步进累加器和相机状态 |
@@ -253,7 +255,7 @@ bin、速度、阻尼、贴地高度、离地高度和 6 路步态权重。底�
 ```
 ┌────────────────────────────────────────────────────────────┐
 │ 场景生成层（Editor only）                                  │
-│ DemoBuilder：地形 / splat / 材质 / 天空 / 光照 / 建筑 / 场景 │
+│ DemoBuilder：地形 / splat / 材质 / 天空 / 光照 / 场景          │
 │ RuntimeValidation：推理与地形校验                           │
 ├────────────────────────────────────────────────────────────┤
 │ 运行时编排层                                               │
@@ -272,7 +274,7 @@ bin、速度、阻尼、贴地高度、离地高度和 6 路步态权重。底�
 │ PfnnModelData：权重与归一化参数                             │
 ├────────────────────────────────────────────────────────────┤
 │ 表示层                                                     │
-│ SkeletonView · SkinnedAvatarView · HertaAvatarView          │
+│ SkeletonView · AvatarView（XnAvatarView / HertaAvatarView） │
 │ TrajectoryRenderer · FollowCamera · DemoHud                 │
 └────────────────────────────────────────────────────────────┘
 ```
@@ -313,7 +315,7 @@ PfnnController.Step(input)
   └─ 姿态 0.5 混合
         │
         ▼
-SkeletonView / SkinnedAvatarView / HertaAvatarView / TrajectoryRenderer / FollowCamera / DemoHud
+SkeletonView / XnAvatarView / HertaAvatarView / TrajectoryRenderer / FollowCamera / DemoHud
 ```
 
 ### 5.4 启动时序
@@ -325,8 +327,8 @@ HUD、相机等组件：
 Awake
  ├─ 解析 -pfnnRenderHz / -pfnnSpeed，设置 targetFrameRate、关闭 vSync
  ├─ EnsureMaps        确认/创建 Terrain，生成 maps[0]
- ├─ LoadData          读 manifest + 四组专家权重，烘焙 50 个 bin，AttachGpu
- ├─ BuildActor        new PfnnController → Initialize → SkeletonView → 可选 XN/黑塔蒙皮 → Trajectory
+ ├─ LoadData          读 manifest + 四组专家权重，烘焙 phaseBins 个 bin，AttachGpu
+ ├─ BuildActor        new PfnnController → Initialize → SkeletonView → AvatarTypes 列表里的蒙皮视图 → Trajectory
  ├─ BuildCamera       Camera + FollowCamera.Initialize
  ├─ BuildInput        DemoKeyboardInput(camera, controller)
  ├─ BuildHud          DemoHud.Initialize（运行时建 Canvas/EventSystem）
@@ -354,8 +356,7 @@ Update（每个渲染帧）
  ├─ alpha = accumulator / (1/60)
  ├─ 根节点/朝向 = Lerp(Previous, Current, alpha) + 跳跃偏移
  ├─ SkeletonView.UpdatePose(alpha, jumpOffset)
- ├─ SkinnedAvatarView.UpdatePose(alpha, jumpOffset)（可见时）
- ├─ HertaAvatarView.UpdatePose(alpha, jumpOffset)（可见时）
+ ├─ foreach (AvatarView avatar in _avatars) avatar.UpdatePose(alpha, jumpOffset)
  └─ TrajectoryRenderer.UpdateVisual
 ```
 
@@ -481,7 +482,7 @@ Shift 映射 `Jog`，Ctrl 映射 `Crouch`，Space 映射 `Jump`，Bump 由
 - 根节点写入轨迹后，`Trajectory.Postprocess` 重新采样地形高度，并更新左右
   0.5 m 处的侧向采样点。
 - `CollisionChecks` 对未来轨迹逐点做 0.5 m 安全距离的 raycast，命中时把点
-  拉回到旧点一侧，避免预测轨迹穿进房子或空气墙。
+  拉回到旧点一侧，避免预测轨迹穿进空气墙。
 - `SampleHeight` 用 `TerrainData.GetInterpolatedHeight(u, v)`，与地形渲染的
   双线性插值一致；超出地形范围时返回地形原点高度。
 
@@ -554,7 +555,7 @@ Vector3 root = _controller.GetInterpolatedRoot(alpha) + Vector3.up * _jump.Offse
 _actor.transform.rotation = Quaternion.Euler(
     0f, _controller.GetInterpolatedYaw(alpha) * Mathf.Rad2Deg, 0f);
 _skeleton.UpdatePose(alpha, _jump.Offset);
-if (_avatar != null) _avatar.UpdatePose(alpha, _jump.Offset);
+foreach (AvatarView avatar in _avatars) avatar.UpdatePose(alpha, _jump.Offset);
 ```
 
 `GetInterpolatedYaw` 用 `Mathf.LerpAngle`，避免 359°→1° 时反向旋转。30 Hz 时
@@ -578,9 +579,10 @@ if (_avatar != null) _avatar.UpdatePose(alpha, _jump.Offset);
 ### 7.1 `DemoBootstrap.cs`：启动装配与主循环
 
 **字段与属性**。`[SerializeField]` 的 `viewCamera`、`sceneTerrain`、`maps`、
-`trajectoryCorrection` 由 `DemoBuilder` 在生成场景时写入；`UseScriptedInput` /
+`trajectoryCorrection` 和 `phaseBins` 由 `DemoBuilder` 在生成场景时写入（`phaseBins`
+也可在 Inspector 里直接改，范围 1–128，默认 50）；`UseScriptedInput` /
 `ScriptedInput` 是给自动测试用的公开入口；只读属性把控制器、相机、骨架、
-蒙皮角色、网络、地图、出生点、状态行暴露给 HUD 和测试。
+蒙皮视图列表、网络、地图、出生点、状态行暴露给 HUD 和测试。
 
 **`Awake`**。先解析命令行并设置帧率，然后按“地图 → 数据 → 角色 → 相机 →
 输入 → HUD”的顺序装配。异常被捕获后写入 `StatusLine`，这样即使权重缺失，
@@ -593,17 +595,19 @@ HUD 也能显示原因。
 
 **`LoadData`**。要求 `StreamingAssets/PFNN` 下 manifest 和 runtime bin 都存在；
 先 `PfnnManifestLoader.Load` 校验格式/维度/关节块，再 `PfnnNetwork.Load` 读四组
-专家权重并烘焙 50 个 bin，
-最后 `Resources.Load<ComputeShader>("PfnnInference")` 并 `AttachGpu`。GPU 失败
-不会中断启动，只是保持 CPU。
+专家权重并烘焙 `phaseBins` 个 bin（`phaseBins <= 0` 时退回 manifest 里的值，
+并钳到 1–128），最后 `Resources.Load<ComputeShader>("PfnnInference")` 并
+`AttachGpu`。GPU 失败不会中断启动，只是保持 CPU。
 
 **`BuildActor`**。创建 `PfnnController`，把序列化的 `trajectoryCorrection`
 （0.75）写进去，`Initialize(terrain, network, joints, spawn, yaw)`；然后创建
-`PFNN Actor` 空物体、`SkeletonView`、`TrajectoryRenderer`。随后依次尝试
-`Resources.Load<GameObject>("Characters/XN/XN_Character")` 与
-`("Characters/Herta/Herta")`，加载成功则再建一个默认隐藏的
-`SkinnedAvatarView` / `HertaAvatarView`；模型缺失只记一条警告，不影响骨架
-Demo。这些对象都不是场景 prefab，避免场景文件膨胀。
+`PFNN Actor` 空物体、`SkeletonView`、`TrajectoryRenderer`。蒙皮角色由
+`static readonly Type[] AvatarTypes = { typeof(XnAvatarView), typeof(HertaAvatarView) }`
+统一驱动：遍历列表、为每个类型建 `GameObject` 并按该视图的 `ResourcePath`
+加载 prefab，`view.Build(...)` 成功才加入 `_avatars`；模型缺失只记一条
+`optional avatar not found in Resources` 警告，不影响骨架 Demo。两个角色是对等
+实现，新增角色只需继承 `AvatarView` 并加进这个列表。这些对象都不是场景
+prefab，避免场景文件膨胀。
 
 **`Update`** 是运行时逻辑的主干（见 5.5 节）。两个细节：
 
@@ -622,11 +626,13 @@ int maxSteps = Mathf.Clamp(
 每帧最多补 64 步，防止卡顿或 10× 速度下 accumulator 爆炸；`dt` 也限制在
 0.25 s，避免编辑器暂停后恢复时一次补几万步。
 
-**`SetRenderHz` / `SetMovementSpeed` / `ToggleBackend` / `ToggleSkinnedAvatar` /
-`SetLanguage`** 都是 HUD 的回调。渲染帧率只改 `Application.targetFrameRate`；
-速度只改 accumulator 的乘数；后端切换只在 `GpuAvailable` 时生效；
-`SetSkinnedAvatar` / `SetHerta` 各自把“显示自己”和“隐藏另外两个视图”绑在
-一起，保证骨架与两套蒙皮永远不会同时出现。
+**`SetRenderHz` / `SetMovementSpeed` / `ToggleBackend` / `SetAvatarMode` /
+`ToggleSkinnedAvatar` / `SetLanguage`** 都是 HUD 的回调。渲染帧率只改
+`Application.targetFrameRate`；速度只改 accumulator 的乘数；后端切换只在
+`GpuAvailable` 时生效；`SetAvatarMode(mode)` 里 0 是骨架、1..N 是
+`Avatars[mode - 1]`，会拒绝不可用的视图并把骨架与所有蒙皮视图设为互斥；
+`ToggleSkinnedAvatar`（V 键与按钮）按 `Skeleton → XN → 黑塔 → Skeleton`
+循环并跳过不可用项。
 
 **`OnDestroy`** 调用 `_network?.Dispose()`，释放 `NativeArray` 和
 `ComputeBuffer`，编辑器停止播放时不会留下泄漏警告。
@@ -681,8 +687,8 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 - 后处理：再次贴合地形、插值侧向采样、做碰撞检查。
 
 **`ClampRootAgainstObstacles` / `CollisionChecks`** 都用 `Obstacles` 层，
-所以地形本身不会被当成墙；空气墙和房子在同一层，因此根节点和预测轨迹都会
-被它们挡住。
+所以地形本身不会被当成墙；空气墙在这一层，因此根节点和预测轨迹都会被它们
+挡住。
 
 ### 7.3 `Trajectory.cs`：111 点轨迹
 
@@ -700,8 +706,9 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 
 `PfnnNetwork` 是门面：
 
-- `Load(path)`：`PfnnModelData.Load` + `BurstCpuBackend`，记录
-  `LoadMilliseconds`，打印 bin 数、专家切片数、文件大小和烘焙耗时。
+- `Load(path, bins = 0)`：`PfnnModelData.Load` + `BurstCpuBackend`，记录
+  `LoadMilliseconds`，打印 bin 数、专家切片数、文件大小和烘焙耗时。`bins = 0`
+  表示用文件头里的值；`LoadedBins` 暴露实际烘焙数量，`BinForPhase` 是实例方法。
 - `AttachGpu(shader)`：检查 `SystemInfo.supportsComputeShaders`，创建
   `ComputeGpuBackend`，然后 `SelfTestGpu`。
 - `SelfTestGpu`：用 `x[i] = XMean[i] + 0.25*XStd[i]*sin(i*0.37)`、`phase=0.37`
@@ -709,23 +716,24 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 - `Infer`：优先 GPU，任何异常都会 `ReleaseGpu()` 并回退 CPU；记录
   `LastInferenceMilliseconds`。
 - `PfnnManifestLoader`：校验 `format == 3`、31 关节、名称/父级/静止姿态长度、
-  50/4/342/512/311 维度。
+  bins 在 1–128、4/342/512/311 维度。
 - `PfnnReference.Load`：读 `pfnn_reference.bin`，magic `0x50524D31`、版本 1、
   每条包含 phase + 342 输入 + 311 期望输出。
 
 `PfnnModelData`：
 
-- `Load` 用 `MemoryMappedFile` 只读打开，先读 7 个 int 头，校验 magic
-  `0x50464E4E`、版本 3、50/342/512/311/4。
+- `Load(path, bins = 0)` 用 `MemoryMappedFile` 只读打开，先读 7 个 int 头，校验
+  magic `0x50464E4E`、版本 3、`1 <= bins <= 128`（`bins = 0` 时取头里的值）、
+  342/512/311/4。`Bins` 是实例属性而不是编译期常量。
 - 归一化参数各读成 `NativeArray`；四组专家权重按 slice-major 顺序读进
   `S0/B0/S1/B1/S2/B2`，每次只分配一个临时 `float[]`（最大 512×512），
   托管峰值内存约 1 MB。
-- `BakeBins` 用 Burst `IJobParallelFor` 把四组切片按相位烘焙成 50 个 bin
+- `BakeBins` 用 Burst `IJobParallelFor` 把四组切片按相位烘焙成 `bins` 个 bin
   的 `W0/B0/W1/B1/W2/B2`，然后释放切片。cubic 在 float64 下求值、只做一次
   float32 取整，因此结果与预计算导出的权重逐位相同。
 - `Validate` 检查 `XStd/YStd > 1e-12` 且均值不是 NaN；损坏文件直接抛异常。
-- `BinForPhase`：`phase -= Floor(phase)`，`bin = (int)(phase*50)`，NaN 返回 0，
-  越界钳到 0..49。
+- `BinForPhase`：`phase -= Floor(phase)`，`bin = (int)(phase * Bins)`，NaN 返回 0，
+  越界钳到 `0..Bins-1`。GPU 与 CPU 后端都通过 `PfnnModelData` 实例调用它。
 
 ### 7.5 `BurstCpuBackend.cs`：确定性 CPU 前向
 
@@ -749,7 +757,7 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 
 - 构造函数 `FindKernel("Layer0/1/2")`，把所有权重、归一化参数、中间缓冲
   绑定到三个 kernel；权重只上传一次。
-- `Infer`：`_x.SetData(x)`、`SetInt("_Bin", bin)`，然后依次 dispatch：
+- `Infer`：`_x.SetData(x)`、`SetInt("_Bin", _data.BinForPhase(phase))`，然后依次 dispatch：
   - `Layer0`：`ceil(512/64)=8` 组；
   - `Layer1`：8 组；
   - `Layer2`：`ceil(311/64)=5` 组；
@@ -779,19 +787,29 @@ for (int s = 0; s < Trajectory.SampleCount; s++)
 
 ### 7.8 表示层
 
-**`SkinnedAvatarView`**：可选的蒙皮显示。模型来自
+**`AvatarView`**：两套蒙皮视图共享的抽象基类，负责与具体骨架无关的部分：
+按子类的 `ResourcePath` 实例化模型、移除 `Animator`/`Animation`、建立
+名字→骨骼字典、`Visible` 开关、`Build(controller, parent, prefab)` 装配流程，
+以及销毁时清理自建材质。子类只需声明元数据（`Id`、双语名、`ResourcePath`、
+`MinBoneCount`、自动测试截图参数）并实现 `OnModelReady`、`PrepareMaterials`、
+`ApplyPose` 三个钩子。`UpdatePose(alpha, lift)` 在基类里统一判断可用性和
+可见性后调用 `ApplyPose`。XN 和黑塔是平级的两个子类，`DemoBootstrap` 只通过
+基类接口工作。
+
+**`XnAvatarView`**：可选的 XN 蒙皮显示。模型来自
 `Resources/Characters/XN/XN_Character.fbx`（约 3.0 MB），是 Blender 导出的 Generic 骨骼，
 没有动画片段；31 根骨骼的名称、父子关系和骨长与 PFNN manifest 基本一致，
 另有 30 个 `SkinnedMeshRenderer`、25 个材质和 2 张外部 base-colour 贴图
 （裙子和上衣）。因此不需要运行时 humanoid retargeting，按名字直接映射即可。
+`Id = "XN"`、`MinBoneCount = 31`。
 
-`Build` 先禁用并销毁模型自带的 `Animator`/`Animation`，再按
+`OnModelReady` 按
 `controller.JointNames` 建立骨骼数组；同时记录每根骨骼相对 avatar 根节点的
 绑定旋转，以及“指向语义子骨”的绑定方向。`PreferredChild` 表避免了
 Hips→腿、Spine1→肩、手→指根等歧义：例如 Hips 选 LowerBack 而不是左腿，
 Spine1 选 Neck 而不是 LeftShoulder。
 
-`UpdatePose(alpha, lift)` 读取与骨架完全相同的插值关节位置，加跳跃偏移后逐根
+`ApplyPose` 读取与骨架完全相同的插值关节位置，加跳跃偏移后逐根
 设置世界位置。根骨骼用网络朝向乘绑定旋转；其余骨骼用
 `Quaternion.FromToRotation(bindDirection, targetDirection)` 把绑定方向对准
 目标子骨，再左乘根朝向和绑定旋转。没有子骨的叶子骨骼保留绑定局部旋转。
@@ -803,13 +821,14 @@ Spine1 选 Neck 而不是 LeftShoulder。
 中的双面布料和发片。头发和虹膜在 glTF 里没有 baseColorFactor，代码按参考
 配色转换成线性值（头发 `#BC9069`、虹膜 `#8A6A4E`）；裙子和上衣加载
 `Resources/Characters/XN/Textures/` 下的贴图；眼睛高光保留自发光。骨架和蒙皮通过
-`SkeletonView.Visible` / `SkinnedAvatarView.Visible` 互斥切换，V 键和右侧
-“蒙皮角色”按钮都调用 `DemoBootstrap.SetSkinnedAvatar`。
+`SkeletonView.Visible` / `AvatarView.Visible` 互斥切换，V 键和右侧
+“蒙皮角色”按钮都调用 `DemoBootstrap.ToggleSkinnedAvatar`，HUD 直接用
+`CurrentAvatar.LocalizedName()` 显示当前名称。
 
 蒙皮只是显示层，不参与物理、轨迹或步态；没有足部 IK、手指独立动画和布料
 模拟。若换成其他体型或非 T-pose 绑定，需要重新做绑定方向/比例适配。
 
-**`HertaAvatarView`**：第二套可选蒙皮显示，模型来自
+**`HertaAvatarView`**：与 XN 对等的第二套可选蒙皮显示，模型来自
 `Resources/Characters/Herta/Herta.fbx`（约 4.8 MB，PMX 转换的 MMD 模型，
 共 563 根骨骼、7 张外部贴图）。它的骨架与 PFNN 完全不同名、不同层级、不同
 骨长，无法按名字批量映射，因此只驱动 14 根真正带蒙皮权重的骨：
@@ -821,8 +840,8 @@ Spine1 选 Neck 而不是 LeftShoulder。
 解剖右侧放在 -X（XN 模型就是按这个布局做的），而 MMD 惯例是左侧在 -X，不交叉
 的话两条腿会镜像。改动这一列之前先确认这一点，否则腿会反。
 
-`Build` 记录每根骨相对模型原点的绑定旋转，以及“指向瞄准骨”的绑定方向；同时
-记下 `下半身` 与 `上半身` 两根骨的引用。`UpdatePose` 用与骨架、XN 完全相同的
+`OnModelReady` 记录每根骨相对模型原点的绑定旋转，以及“指向瞄准骨”的绑定方向；同时
+记下 `下半身` 与 `上半身` 两根骨的引用。`ApplyPose` 用与骨架、XN 完全相同的
 插值关节位置驱动：
 
 - 物体原点跟随 `RootPosition` 和 yaw，跳跃偏移整体加上；
@@ -855,9 +874,10 @@ GameObject 失活，`UpdatePose` 也会提前返回。
 12 个采样点小球（过去灰、未来青）；一个橙色目标箭头和箭头头。`T` 键切换
 `Visible`，`UpdateVisual` 每帧从控制器轨迹读取位置。
 
-**`FollowCamera`**：右键拖动改 `_yaw/_pitch`，滚轮改 `_distance`；目标点
-`_target.position + up*1.05` 用指数平滑；相机位置用
-`1 - Exp(-18*dt)` 平滑；最后用地形高度 +0.35 m 做下限，防止相机钻进山体。
+**`FollowCamera`**：右键拖动改 `_yaw/_pitch`，滚轮改 `_distance`
+（每格 0.6 m，clamp 到 1.0–10 m）；目标点 `_target.position + up*1.05` 用
+指数平滑；相机位置用 `1 - Exp(-18*dt)` 平滑；最后用地形高度 +0.35 m 做下限，
+防止相机钻进山体。
 
 **`DemoHud`**：
 
@@ -872,8 +892,9 @@ GameObject 失活，`UpdatePose` 也会提前返回。
 - 左侧遥测：phase/bin、speed/damping、后端/推理耗时/FPS/加载耗时、位置/地形、
   离地/最高、6 路步态条。
 - 右侧设置：后端按钮、蒙皮角色按钮、语言按钮、速度滑条（对数 0.1–10×）、
-  渲染帧率滑条（30–120）、输入提示。两套模型都缺失时蒙皮按钮会置灰并显示
-  “不可用”；只有一套可用时按钮直接跳到那一套。
+  渲染帧率滑条（30–120）、输入提示。蒙皮按钮文字取
+  `CurrentAvatar.LocalizedName`，没有可用角色时置灰并显示“不可用”，只有一套
+  可用时按钮直接跳到那一套。bin 计数按 `_network.LoadedBins` 显示。
 - 底部操作提示和状态行；`F1/F3/F4` 与 V（蒙皮切换）在 `Update` 里处理。
 
 ### 7.9 `DemoAutoTest.cs`：无人值守验证
@@ -885,20 +906,22 @@ GameObject 失活，`UpdatePose` 也会提前返回。
 3. 走 1.5 s → 斜向慢跑 1.5 s → 蹲 1 s → 跳 0.38 s → Bump 0.6 s →
    站立 0.9 s；
 4. 记录位移，关闭脚本输入，执行 R 重置，量重置距离；
-5. 若 XN 蒙皮可用：隐藏轨迹，切换过去拍背后 `07b_avatar`，再把相机移到
-   角色正前方 2.4 m 拍 `07c_avatar_front`，然后切回骨架；
-6. 若黑塔可用：同样隐藏轨迹，切过去走 0.9 s 拍 `07d_herta`，再移到正前方
-   2.1 m 拍 `07e_herta_front`，然后切回骨架；
-7. 关雾、禁用相机 rig，俯视拍整张地图（`(0,24,-17)`，欧拉 55°）；
-8. 恢复雾，打开 HUD 拍中文/英文；
-9. 关雾拍台阶路特写（`(10.5,4.5,-13.5)` 看向 `(-2,1.6,-9.9)`）；
-10. `CountBoundaryWalls` 在 ±12.45 m 四处 `OverlapBox` 找名为 `Air Wall`
-    的碰撞体；
-11. 生成 `autotest_report.json`，按 PASS/FAIL 退出 0/1。
+5. 遍历 `Avatars`，对每个可用角色：隐藏轨迹，切过去按其 `CaptureInput` /
+   `CaptureSeconds` 播一段，拍背后 `07_{id}_back`，再把相机移到角色正前方
+   `CaptureDistance` 米、`CaptureEyeHeight` 高度看向 `CaptureLookHeight`，
+   拍正面 `07_{id}_front`，然后切回骨架（XN：`07_xn_back` / `07_xn_front`；
+   黑塔：`07_herta_back` / `07_herta_front`）；
+6. 关雾、禁用相机 rig，俯视拍整张地图（`(0,24,-17)`，欧拉 55°）；
+7. 恢复雾，打开 HUD 拍中文/英文；
+8. 关雾拍台阶路特写（`(10.5,4.5,-13.5)` 看向 `(-2,1.6,-9.9)`）；
+9. `CountBoundaryWalls` 在 ±12.45 m 四处 `OverlapBox` 找名为 `Air Wall`
+   的碰撞体；
+10. 生成 `autotest_report.json`，按 PASS/FAIL 退出 0/1。
 
 `Track` 每帧累计相位、最大速度、最大地形误差、最大关节水平漂移、6 路步态
 峰值、非有限值检测。报告字段包括 backend、GPU 自检误差、模拟/渲染频率、
-截图数、边界墙数、两套蒙皮的可用性与骨骼数、失败列表等。
+截图数、边界墙数、`avatars` 数组（每个角色的 `id` / `available` / `bones` /
+`minBones`）、失败列表等。
 
 判定阈值：
 
@@ -914,8 +937,7 @@ GameObject 失活，`UpdatePose` 也会提前返回。
 | 跳跃高度 | `< 0.30 m` |
 | 重置距离 | `> 0.75 m` |
 | 边界墙 | `< 4` |
-| XN 蒙皮角色 | 不可用或骨骼数 ≠ 31 |
-| 黑塔角色 | 不可用或映射骨数 `< 12` |
+| 蒙皮角色 | 任一不可用，或骨骼数 `< MinBoneCount`（XN 31、黑塔 12） |
 | 步态峰值 | 任一路 `< 0.5` |
 | GPU | 不可用 / 未启用 / 自检 `> 2e-3` |
 
@@ -928,18 +950,16 @@ GameObject 失活，`UpdatePose` 也会提前返回。
 1. `EnsureFolders`、`EnsureObstacleLayer`（在 TagManager 里找空层命名为
    `Obstacles`）；
 2. `BuildWorldTerrainData`：513 高度图、25×25×10 m、逐像素 `WorldHeight`；
-3. `BuildTerrainMaterial`、`BuildSkyMaterial`、`BuildBuildingMaterial`、
-   `BuildRoofMaterial`；
+3. `BuildTerrainMaterial`、`BuildSkyMaterial`；
 4. 新建空场景；
 5. `BuildTerrain`（位置 `(-12.5,0,-12.5)`，`heightmapPixelError=0.25`）；
 6. `BuildBoundary`：四道 25.6×20×0.3 / 0.3×20×25.6 的空气墙，放在
    `(0,10,±12.45)` 和 `(±12.45,10,0)`；
 7. `BuildLighting`（方向光 46°/-38°、强度 1.5、软阴影）、`BuildCamera`
    （FOV 55、远裁剪 80、SMAA、后处理）、`BuildVolume`；
-8. 创建 `Obstacles` 根，`BuildBuildings` 只放 1 栋房子：
-   `(8.2, 0.8)`、2.8×3.0×2.6，带 0.15 m 下沉和屋顶；
-9. `BuildBootstrap` 序列化 `viewCamera`、`sceneTerrain`、`maps[0]` 和
-   `trajectoryCorrection=0.75`；
+8. 创建空的 `Obstacles` 根节点；
+9. `BuildBootstrap` 序列化 `viewCamera`、`sceneTerrain`、`maps[0]`、
+   `trajectoryCorrection=0.75` 和 `phaseBins=50`；
 10. 设置雾（指数平方、密度 0.035、颜色灰蓝）、天空、环境光；
 11. 保存场景、写 Build Settings、设置 PlayerSettings（1280×720 窗口）。
 
@@ -951,8 +971,11 @@ GameObject 失活，`UpdatePose` 也会提前返回。
 
 - 读 manifest、网络、参考用例；
 - 校验关节数 31、静止姿态长度 93 且有限；
-- 逐条 `network.Infer` 与 `Expected` 比较，记录最大绝对误差；
-- 校验 `BinForPhase(0)=0`、`(0.999)=49`、`(1)=0`、bin 数 50；
+- 用 manifest 里的 bin 数（当前 50）加载网络，逐条 `network.Infer` 与 `Expected`
+  比较，记录最大绝对误差；
+- 校验 `BinForPhase(0)=0`、`(0.999)=bins-1`、`(1)=0`、`LoadedBins == manifest.bins`；
+  再以一半 bin 数重新加载一次，确认 `LoadedBins == half`、
+  `BinForPhase(0.999) == half-1` 且输出有限；
 - `ValidateTerrain`：在 `Assets/PFNN/Resources/WorldTerrain.asset` 上创建临时
   Terrain，用 24 个确定性 `(u,v)` 点比较 `GetInterpolatedHeight` 与向下
   raycast；
@@ -983,12 +1006,14 @@ float32 ymean[311], ystd[311]
 ```
 
 每行按 C-order 存储，`W0[row, col]` 的 `col` 是输入特征。文件里只存四组专家
-权重，50 个 bin 在加载时由 `PfnnModelData.BakeBins` 用 Burst 并行烘焙：对
-`i=0..49` 取 `pscale = 4*(i/50)`、`mu = pscale - floor(pscale)`、`k1 = floor(pscale) % 4`，
+权重；文件头的 `bins` 是导出的默认值（50），运行时实际烘焙的 bin 数由
+`DemoBootstrap.phaseBins` 决定（1–128，默认 50，`PfnnNetwork.Load(path, bins)`
+显式传入）。`PfnnModelData.BakeBins` 用 Burst 并行烘焙：对 `i=0..bins-1` 取
+`pscale = 4*(i/bins)`、`mu = pscale - floor(pscale)`、`k1 = floor(pscale) % 4`，
 对四组切片做三次插值。插值在 float64 下求值、只做一次 float32 取整，与导出
 侧的 `export_unity._cubic` 运算顺序一致，因此烘焙结果与预计算导出逐位相同。
-运行时仍用 `floor(phase*50)` 选择所属 bin，属于速度优先的近似（误差约为半个
-bin 的相位偏移）。
+运行时用 `floor(phase*bins)` 选择所属 bin，属于速度优先的近似（误差约为半个
+bin 的相位偏移），bin 越多误差越小但烘焙耗时和内存按比例增加。
 
 `pfnn_reference.bin`：
 
@@ -1022,7 +1047,7 @@ int32 count, xdim, ydim
 | 西侧山体 | x < −6 | 约 5–9 m 的大斜坡，台阶山路沿山腰折返向上 |
 | 南侧山脊 | z < −6 | 西南高、向东南“起点”降到约 1 m，山路切进坡脚 |
 | 中央盆地 | 中心 | 约 0.45 m 的出生点平台，北侧和南侧各有一片中坡，东南有小坡 |
-| 东侧村庄 | x > +4 | 约 0.4 m 的低平台，1 栋带屋顶的房子，整个右侧最低 |
+| 东侧低地 | x > +4 | 约 0.4 m 的低平台，整个右侧最低 |
 | 外圈 | 四边 | 可见高山边缘 + 四道不可见空气墙，防止走出地图 |
 
 ### 9.1 `WorldHeight` 的计算顺序
@@ -1033,7 +1058,7 @@ int32 count, xdim, ydim
    线性插值，乘 `Smooth(5.8, 10.8, ...)` 掩码向盆地过渡；东侧用
    `Smooth(10.8, 12.5, x)` 压出低矮边唇。
 3. **脊线噪声**：`0.35 + 0.9 * Ridged(x, z, 0.42, 3)`，给山脊增加密集凹凸。
-4. **村庄平台**：`x ∈ 3.2..10.2`、`z ∈ -6.8..8` 用平滑窗口压到约 0.42 m。
+4. **东侧低平台**：`x ∈ 3.2..10.2`、`z ∈ -6.8..8` 用平滑窗口压到约 0.42 m。
 5. **出生点广场**：径向 `r = sqrt(x²+z²)`，`Smooth(1.8, 4.6, r)` 从 0.45 m
    过渡到周围地形。
 6. **山路起点平台**：距 `(9.2, -10.2)` 1.4–3.0 m 内压到 0.50 m。
@@ -1055,12 +1080,11 @@ int32 count, xdim, ydim
 - Grass/Rock 贴图是 256×256 的程序化 Perlin 噪声，首次生成时写 PNG 并
   `SaveAndReimport`。
 
-### 9.3 边界与建筑
+### 9.3 边界
 
 - 四道空气墙在 `±12.45 m`，尺寸 25.6×20×0.3（南北）和 0.3×20×25.6
   （东西），层为 `Obstacles`，无 Renderer，所以看不见但会挡住根节点和轨迹。
-- 只有 1 栋房子：主体 `(8.2, 0.8)`、2.8×3.0×2.6，屋顶 3.0×0.15×2.8，
-  整体下沉 0.15 m 防止悬空。中央低地完全开放，没有木箱或矮墙。
+- `Obstacles` 根节点下没有任何建筑或障碍物，盆地中央完全开放。
 
 ### 9.4 重建与打包
 
@@ -1068,15 +1092,15 @@ int32 count, xdim, ydim
 
 | 菜单 | 作用 |
 | --- | --- |
-| `PFNN/Rebuild Demo Scene` | 重建地形、材质、天空、雾、光照、房子、空气墙、相机和 Build Settings |
+| `PFNN/Rebuild Demo Scene` | 重建地形、材质、天空、雾、光照、空气墙、相机和 Build Settings |
 | `PFNN/Build Windows Player` | 打包到 `Build/MyPFNN.exe` |
 | `PFNN/Validate Runtime` | 运行 58 组推理 + 24 个地形点校验 |
 
 命令行：
 
 ```bash
-"D:/Unity Editor/6000.3.25f1/Editor/Unity.exe" -batchmode -quit \
-  -projectPath "E:/Projects/Unity/MyPFNN" \
+"<Unity 安装目录>/6000.3.25f1/Editor/Unity.exe" -batchmode -quit \
+  -projectPath "<MyPFNN 工程目录>" \
   -executeMethod PFNNDemo.EditorTools.DemoBuilder.BuildAll \
   -pfnnBuildPlayer
 ```
@@ -1086,7 +1110,7 @@ int32 count, xdim, ydim
 里 batch 构建，完成后再把 `Build/`、`Assets/PFNN/Scenes`、
 `Assets/PFNN/Resources` 等生成物同步回来。不要直接杀掉正在运行的编辑器。
 
-改地形常量（山脊控制点、路径点、台阶高度、村庄范围、雾密度、相机远裁剪）
+改地形常量（山脊控制点、路径点、台阶高度、东侧低地范围、雾密度、相机远裁剪）
 都在 `DemoBuilder.cs` 顶部或 `WorldHeight` 附近；改完执行重建。换网络时只要
 关节结构不变，重新导出 `StreamingAssets/PFNN` 后直接 Play 即可，不必重建
 场景。
@@ -1249,7 +1273,8 @@ W1、W2、trainer 种子；bias 初始化为 0。
 - `phase_bins` + `write_reference`：对 `i=0..49` 取 `pscale = 4*(i/50)`、
   `mu = pscale % 1`、`k1 = floor(pscale) % 4`，对 W0/W1/W2/b0/b1/b2 做三次
   插值转 float32，再用这批 bin 生成 50 个 bin 中心用例 + 8 个验证库抽样。
-  这一步只为参考值服务，不再写进运行时文件。
+  这一步只为参考值服务，不再写进运行时文件；参考用例的相位固定在 50 等分
+  的中心，与运行时实际用多少个 bin 无关。
 
 manifest 记录维度、专家切片数、关节、静止姿态、文件 SHA-256。
 
@@ -1278,8 +1303,8 @@ manifest 记录维度、专家切片数、关节、静止姿态、文件 SHA-256
 Unity 菜单 `PFNN/Validate Runtime`，或命令行：
 
 ```bash
-"D:/Unity Editor/6000.3.25f1/Editor/Unity.exe" -batchmode -quit \
-  -projectPath "E:/Projects/Unity/MyPFNN" \
+"<Unity 安装目录>/6000.3.25f1/Editor/Unity.exe" -batchmode -quit \
+  -projectPath "<MyPFNN 工程目录>" \
   -executeMethod PFNNDemo.EditorTools.RuntimeValidation.Run
 ```
 
@@ -1301,36 +1326,37 @@ Build/MyPFNN.exe -pfnnAutotest
 ```
 
 流程：站立 → 行走 → 斜向慢跑 → 蹲伏 → 跳跃 → Bump → 站立 → R 重置 →
-XN 蒙皮角色背后/正面 → 黑塔角色行走/正面 → 俯视拍整张地图 → 中/英 HUD →
-台阶路特写。检查数值有限性、相位推进、位移、速度、贴地、关节漂移、跳跃高度、
-gait 覆盖、重置误差、四道边界空气墙、两套蒙皮的可用性与骨骼数、GPU 可用性
-与自检误差，并把截图和 `autotest_report.json` 写到 `Build/Screenshots/`。
-截图数固定 11 张，每个可用的蒙皮角色再加 2 张（全开 15 张）；两套蒙皮模型
-都按必需项断言，缺失会让报告 FAIL。退出码 0 为 PASS，1 为 FAIL。
+每个可用蒙皮角色背后/正面（`07_{id}_back` / `07_{id}_front`）→ 俯视拍整张
+地图 → 中/英 HUD → 台阶路特写。检查数值有限性、相位推进、位移、速度、贴地、
+关节漂移、跳跃高度、gait 覆盖、重置误差、四道边界空气墙、`avatars` 里每个
+角色的可用性与骨骼数、GPU 可用性与自检误差，并把截图和 `autotest_report.json`
+写到 `Build/Screenshots/`。截图数固定 11 张，每个可用的蒙皮角色再加 2 张
+（全开 15 张）；两套蒙皮模型都按必需项断言，缺失会让报告 FAIL。退出码 0 为
+PASS，1 为 FAIL。
 
 最近一次 60 Hz 实测（`Build/Screenshots/autotest_report.json`）：**PASS**
 
 | 指标 | 当前值 |
 | --- | --- |
 | 总时长 | 10.01 s |
-| 相位推进 | 7.348 周期 |
-| 位移 | 5.479 m |
+| 相位推进 | 7.335 周期 |
+| 位移 | 5.501 m |
 | 最大速度 | 1.683 m/s |
 | 最大地形误差 | 0.0335 m |
-| 最大关节水平漂移 | 0.561 m |
+| 最大关节水平漂移 | 0.564 m |
 | 最大跳跃高度 | 1.040 m |
 | 重置距离 | 0.00 m |
 | 边界墙 | 4/4 |
 | GPU 自检最大差 | 7.63e-6 |
 | 步态峰值 | 6 路均约 1.0 |
-| XN 蒙皮角色 | 可用，31 骨骼 |
-| 黑塔角色 | 可用，14 骨映射（pelvis 1.08 m、toe 0.05 m） |
+| `avatars` | XN 可用 31 骨；黑塔可用 14 骨映射（pelvis 1.08 m、toe 0.05 m） |
 | 截图 | 15 |
 | failures | `[]` |
 
-截图包括 `01_walk` 到 `07_reset`、XN 背后 `07b_avatar`、正面
-`07c_avatar_front`、黑塔行走 `07d_herta`、正面 `07e_herta_front`、
-`08_overview`、`09_hud_zh`、`10_hud_en`、`11_stairs`。
+截图包括 `01_walk` 到 `07_reset`、XN 背后 `07_xn_back`、正面 `07_xn_front`、
+黑塔背后 `07_herta_back`、正面 `07_herta_front`、`08_overview`、`09_hud_zh`、
+`10_hud_en`、`11_stairs`。截图的角色命名由各视图的 `Id` 小写决定，新增角色
+不需要改测试代码。
 仓库不保存截图，运行测试会自动重建目录。
 
 ### 11.3 渲染帧率一致性
@@ -1366,9 +1392,10 @@ max abs diff `5.8e-8`，反向 + Adam 在固定 batch 上从 1.0496 降到 0.064
 
 ## 12. 性能与资源
 
-- 权重加载约 73–80 ms（9.6 MB 内存映射读取 + 校验 + Burst 烘焙 50 个 bin，
-  烘焙本身 45–51 ms）；完整启动约 0.5 s。烘焙期峰值内存比常驻多一份四组
-  切片（约 9 MB），烘焙结束后立即释放。
+- 权重加载约 73–80 ms（9.6 MB 内存映射读取 + 校验 + Burst 烘焙默认 50 个
+  bin，烘焙本身 45–51 ms）；完整启动约 0.5 s。烘焙期峰值内存比常驻多一份四组
+  切片（约 9 MB），烘焙结束后立即释放。bin 数可调：数量翻倍时烘焙时间和常驻
+  权重内存也大致翻倍。
 - GPU 路径每步同步读回 311 个输出，当前规模下足够实时，但还不是异步流水线；
   HUD 会显示 `LastInferenceMilliseconds`。
 - CPU 路径是 Burst 多线程，无 GPU 环境可用；速度较慢，但结果与 GPU 自检
@@ -1376,7 +1403,7 @@ max abs diff `5.8e-8`，反向 + Adam 在固定 batch 上从 1.0496 降到 0.064
 - 渲染帧率只影响画面刷新，不影响模拟；30 Hz 批量补步，120 Hz 插值。
 - 自动测试在 RTX 5060 Laptop 上约 10.0 s 完成完整动作序列、重置、两套蒙皮
   正反面、俯视与台阶路特写，全开时共 15 张截图。
-- `Build/` 约 309 MB；`Assets/StreamingAssets/PFNN` 约 9.6 MB；
+- `Build/` 约 307 MB；`Assets/StreamingAssets/PFNN` 约 9.6 MB；
   XN 模型与贴图约 4 MB；黑塔模型与贴图约 19 MB；`Python/Data` 约 25 GB。
 
 ## 13. 已知限制
@@ -1454,8 +1481,9 @@ Console 若出现 `missing .../pfnn_runtime.bin` 就是数据缺失。场景里�
 
 四组切片只有 9.6 MB，50 个 bin 是 114 MB。烘焙一次性花 45–48 ms，换来包体和
 仓库缩到十分之一，权重仍只上传 GPU 一次。如果改成每帧在相邻 bin 之间插值，
-每帧要多算约 60 万个权重，60 Hz 下不划算，所以运行时保留 `floor(phase*50)`
-的最近 bin 查找，误差约为半个 bin 的相位偏移。
+每帧要多算约 60 万个权重，60 Hz 下不划算。默认的 50 也不是写死的常量：
+`DemoBootstrap` 的 `phaseBins`（Inspector 可调，1–128）决定加载时烘焙多少个
+bin，改大可以减少最近 bin 近似的相位误差，代价是烘焙耗时和内存线性增长。
 
 **可以删除 Library、Logs、UserSettings、csproj 吗？**
 
@@ -1480,10 +1508,10 @@ Console 若出现 `missing .../pfnn_runtime.bin` 就是数据缺失。场景里�
 
 **按 V 没有出现蒙皮角色？**
 
-先看 Console：`[PFNN] optional XN avatar not found in Resources` 或
-`optional Herta avatar not found in Resources` 表示 FBX 没导入或路径不对；
-`skinned avatar is missing bone ...`、`Herta avatar mapping failed for ...`
-表示模型骨骼名与映射表不一致。也要确认
+先看 Console：`[PFNN] optional avatar not found in Resources: ...` 表示某个
+FBX 没导入或路径不对；`XN avatar is missing bone ...`、
+`Herta avatar mapping failed for ...` 表示模型骨骼名与映射表不一致；模型被
+拒绝时对应视图会被销毁、HUD 按钮会跳过它。也要确认
 `Resources/Characters/XN/XN_Character.fbx` 和 `Resources/Characters/Herta/Herta.fbx`
 及其 `Textures/` 存在。两个模型都缺失时 HUD 按钮会显示“不可用”并置灰。
 
@@ -1537,5 +1565,5 @@ Console 若出现 `missing .../pfnn_runtime.bin` 就是数据缺失。场景里�
   *Phase-Functioned Neural Networks for Character Control*, SIGGRAPH 2017.
 - 项目主页：<http://theorangeduck.com/page/phase-functioned-neural-networks-character-control>
 - 原版代码与数据参考副本：`Python/Orignal/`（来自公开的 PFNN 仓库）
-- 原始 Unity 2022 Demo：`E:\Projects\Unity\PFNN`（只读参考，未修改）
+- 原版 PFNN Unity 2022 Demo（远端参考，不在本仓库内，未修改）
 - Unity 6、URP、Input System、UGUI 及 ComputeShader 文档

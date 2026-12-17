@@ -27,8 +27,6 @@ namespace PFNNDemo.EditorTools
         private const string RockLayerPath = TerrainFolder + "/Rock.terrainlayer";
         private const string TerrainMaterialPath = MaterialFolder + "/Terrain.mat";
         private const string SkyMaterialPath = MaterialFolder + "/Sky.mat";
-        private const string BuildingMaterialPath = MaterialFolder + "/Building.mat";
-        private const string RoofMaterialPath = MaterialFolder + "/Roof.mat";
 
         private static readonly Vector3 WorldOrigin = new Vector3(-12.5f, 0f, -12.5f);
 
@@ -43,8 +41,6 @@ namespace PFNNDemo.EditorTools
                 TerrainData worldData = BuildWorldTerrainData();
                 Material terrainMaterial = BuildTerrainMaterial();
                 Material skyMaterial = BuildSkyMaterial();
-                Material buildingMaterial = BuildBuildingMaterial();
-                Material roofMaterial = BuildRoofMaterial();
 
                 Scene scene = EditorSceneManager.NewScene(
                     NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -56,10 +52,7 @@ namespace PFNNDemo.EditorTools
                 Camera camera = BuildCamera();
                 BuildVolume();
 
-                // Central low ground stays open; the house on the east pad is
-                // the only obstacle besides terrain and the boundary walls.
                 Transform worldObstacles = new GameObject("Obstacles").transform;
-                BuildBuildings(world, worldObstacles, buildingMaterial, roofMaterial);
 
                 BuildBootstrap(camera, new[]
                 {
@@ -263,15 +256,15 @@ namespace PFNNDemo.EditorTools
 
         /// <summary>
         /// A low central/east basin enclosed by a high west, north and south
-        /// rim.  The east side stays low for the village; the terraced road
-        /// is carved into the south and west slopes and the whole map is
-        /// ringed by air walls (see BuildBoundary).
+        /// rim.  The east side stays low; the terraced road is carved into the
+        /// south and west slopes and the whole map is ringed by air walls
+        /// (see BuildBoundary).
         /// </summary>
         private static float WorldHeight(float x, float z)
         {
             // Low basin plus three medium interior slopes and one small
-            // south-east slope.  The village pad and spawn plaza are
-            // flattened later so the character and houses sit level.
+            // south-east slope.  The east pad and spawn plaza are flattened
+            // later so the character sits level.
             float baseHeight = 0.42f + 0.07f * Mathf.PerlinNoise(
                 x * 0.25f + 3.1f, z * 0.25f + 8.7f);
             baseHeight += 1.55f * PeakM(x, z, 0.5f, 5.4f, 3.2f);
@@ -298,8 +291,8 @@ namespace PFNNDemo.EditorTools
 
             float h = Mathf.Max(baseHeight, rim);
 
-            // East low village pad.  This keeps the houses level and makes
-            // the right-hand side noticeably lower than the mountain rim.
+            // East low pad.  Keeps the right-hand side noticeably lower than
+            // the mountain rim.
             float padX = Smooth(3.2f, 5.0f, x) * (1f - Smooth(10.2f, 11.4f, x));
             float padZ = Smooth(-6.8f, -4.8f, z) * (1f - Smooth(6.8f, 8.0f, z));
             float village = padX * padZ;
@@ -635,28 +628,6 @@ namespace PFNNDemo.EditorTools
             return material;
         }
 
-        private static Material BuildBuildingMaterial()
-        {
-            return EnsureMaterial(BuildingMaterialPath, "Universal Render Pipeline/Lit",
-                m =>
-                {
-                    m.SetColor("_BaseColor", new Color(0.78f, 0.75f, 0.68f));
-                    m.SetFloat("_Smoothness", 0.22f);
-                    m.SetFloat("_Metallic", 0f);
-                });
-        }
-
-        private static Material BuildRoofMaterial()
-        {
-            return EnsureMaterial(RoofMaterialPath, "Universal Render Pipeline/Lit",
-                m =>
-                {
-                    m.SetColor("_BaseColor", new Color(0.28f, 0.26f, 0.30f));
-                    m.SetFloat("_Smoothness", 0.30f);
-                    m.SetFloat("_Metallic", 0f);
-                });
-        }
-
         /// <summary>
         /// Invisible walls just inside the terrain edge.  The rim terrain is
         /// the visible high boundary; these colliders stop the character from
@@ -769,44 +740,6 @@ namespace PFNNDemo.EditorTools
             volume.profile = profile;
         }
 
-        private static void BuildBuildings(Terrain terrain, Transform parent,
-                                           Material wallMaterial, Material roofMaterial)
-        {
-            int layer = LayerMask.NameToLayer("Obstacles");
-            // A single house on the low east pad: x, z, width, height, depth.
-            var blocks = new (float x, float z, float sx, float sy, float sz)[]
-            {
-                (8.2f, 0.8f, 2.8f, 3.0f, 2.6f),
-            };
-
-            const float sink = 0.15f;
-            for (int i = 0; i < blocks.Length; i++)
-            {
-                var block = blocks[i];
-                var center = new Vector3(block.x, 0f, block.z);
-                float ground = terrain.SampleHeight(center) + terrain.transform.position.y;
-
-                var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                body.name = "Building " + i;
-                body.layer = layer;
-                body.transform.SetParent(parent, true);
-                body.transform.position = new Vector3(
-                    block.x, ground + block.sy * 0.5f - sink, block.z);
-                body.transform.localScale = new Vector3(block.sx, block.sy, block.sz);
-                body.GetComponent<MeshRenderer>().sharedMaterial = wallMaterial;
-
-                var roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                roof.name = "Roof " + i;
-                roof.layer = layer;
-                roof.transform.SetParent(parent, true);
-                roof.transform.position = new Vector3(
-                    block.x, ground + block.sy - sink + 0.075f, block.z);
-                roof.transform.localScale = new Vector3(
-                    block.sx + 0.2f, 0.15f, block.sz + 0.2f);
-                roof.GetComponent<MeshRenderer>().sharedMaterial = roofMaterial;
-            }
-        }
-
         private readonly struct MapSpec
         {
             public readonly string Id;
@@ -831,6 +764,7 @@ namespace PFNNDemo.EditorTools
             serialized.FindProperty("viewCamera").objectReferenceValue = camera;
             serialized.FindProperty("sceneTerrain").objectReferenceValue = specs[0].Terrain;
             serialized.FindProperty("trajectoryCorrection").floatValue = 0.75f;
+            serialized.FindProperty("phaseBins").intValue = 50;
 
             SerializedProperty maps = serialized.FindProperty("maps");
             maps.arraySize = specs.Length;

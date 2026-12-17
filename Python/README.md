@@ -67,9 +67,10 @@ cd Python
 
 ## 环境
 
-`Python/.venv` 是独立环境，不是共享 venv：用 `D:\Python\python.exe`
-（Python 3.13.7）新建，再从 `E:\Projects\Python\RVC\.venv\Lib\site-packages`
-（5.61 GB，torch 4.09 GB）复制已安装包，避免重新下载数 GB 的 wheel。
+`Python/.venv` 是独立环境，不是共享 venv：用本机 Python 3.13.7 解释器新建，
+再从另一个已有虚拟环境的 `Lib/site-packages`（约 5.6 GB，其中 torch 约 4.1 GB）
+复制已安装包，避免重新下载数 GB 的 wheel。具体解释器与来源环境路径因人而异，
+重建时按下面步骤操作即可。
 已验证 numpy 2.4.2、scipy 1.17.1、torch 2.11.0+cu128，
 `torch.cuda.is_available() == True`（RTX 5060 Laptop GPU）。
 
@@ -177,8 +178,8 @@ py -3.13 -m venv .venv
 ## 导出到 Unity
 
 Unity 不读 `network.npz` 或 300 个独立 bin，而是读一个包含四组专家权重切片
-的二进制文件、一个参考输入输出集合和一个 manifest（50 个 phase bin 由 Unity
-在加载时烘焙）：
+的二进制文件、一个参考输入输出集合和一个 manifest（phase bin 由 Unity
+在加载时烘焙，默认 50，可在 `DemoBootstrap` 的 `phaseBins` 调整）：
 
 ```bash
 cd Python
@@ -201,8 +202,8 @@ float32 xmean[342], xstd[342], ymean[311], ystd[311]
 repeat 4 times: W0, b0, W1, b1, W2, b2
 ```
 
-Unity 侧从四组切片烘焙出 50 个 bin（float64 三次插值、单次 float32 取整），
-之后按 `floor(phase * 50)` 选择最近的 bin，做归一化 → W0 → ELU →
+Unity 侧从四组切片烘焙出 N 个 bin（默认 50；float64 三次插值、单次 float32
+取整），之后按 `floor(phase * N)` 选择最近的 bin，做归一化 → W0 → ELU →
 W1 → ELU → W2 → 反归一化。
 
 ## 验证

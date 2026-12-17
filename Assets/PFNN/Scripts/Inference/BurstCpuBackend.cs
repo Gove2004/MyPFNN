@@ -63,7 +63,7 @@ namespace PFNNDemo.Inference
             if (y == null || y.Length != PfnnModelData.YDim)
                 throw new ArgumentException($"y must be {PfnnModelData.YDim}");
 
-            int bin = PfnnModelData.BinForPhase(phase);
+            int bin = _data.BinForPhase(phase);
             _input.CopyFrom(x);
 
             JobHandle handle = new NormalizeJob

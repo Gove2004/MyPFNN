@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using PFNNDemo.Inference;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -28,6 +30,10 @@ namespace PFNNDemo
         [SerializeField] private Terrain sceneTerrain;
         [SerializeField] private DemoMap[] maps;
         [SerializeField] private float trajectoryCorrection = 0.75f;
+        [Tooltip("Phase bins baked in memory when the network loads, from the 4 exported expert slices. " +
+                 "50 matches the reference export; more bins smooth the phase steps, fewer save memory.")]
+        [Range(PfnnModelData.MinBins, PfnnModelData.MaxBins)]
+        [SerializeField] private int phaseBins = PfnnModelData.DefaultBins;
 
         public bool UseScriptedInput;
         public PfnnInput ScriptedInput;
@@ -36,15 +42,14 @@ namespace PFNNDemo
         public PfnnController Controller => _controller;
         public FollowCamera CameraRig => _cameraRig;
         public SkeletonView Skeleton => _skeleton;
-        public SkinnedAvatarView Avatar => _avatar;
-        public bool AvatarAvailable => _avatar != null && _avatar.Available;
-        public bool AvatarVisible => _avatar != null && _avatar.Visible;
-        public HertaAvatarView Herta => _herta;
-        public bool HertaAvailable => _herta != null && _herta.Available;
-        public bool HertaVisible => _herta != null && _herta.Visible;
-        public int HertaBoneCount => _herta != null ? _herta.BoneCount : 0;
-        /// <summary>0 = debug skeleton, 1 = XN, 2 = Herta (MMD retarget).</summary>
-        public int AvatarMode => HertaVisible ? 2 : (AvatarVisible ? 1 : 0);
+        /// <summary>Available skinned avatar views, in cycle order.  Each view
+        /// owns its own mapping (XN: 31 PFNN joints, Herta: 14 MMD bones).</summary>
+        public AvatarView[] Avatars => _avatars;
+        /// <summary>0 = debug skeleton; 1..N = Avatars[mode - 1].</summary>
+        public int AvatarMode { get; private set; }
+        public AvatarView CurrentAvatar =>
+            _avatars != null && AvatarMode > 0 && AvatarMode <= _avatars.Length
+                ? _avatars[AvatarMode - 1] : null;
         public TrajectoryRenderer TrajectoryVisual => _trajectory;
         public PfnnNetwork Network => _network;
         public DemoMap[] Maps => maps;
@@ -57,17 +62,26 @@ namespace PFNNDemo
         public bool Airborne => _jump.Airborne;
         public float MaxJumpHeight => _jump.MaxHeight;
         public int RenderHz => _renderHz;
+        /// <summary>Number of phase bins actually baked for the loaded network.</summary>
+        public int PhaseBins => _network != null ? _network.LoadedBins : 0;
         /// <summary>Simulation-time multiplier (0.1–10x).  Each fixed 60 Hz
         /// step is unchanged; higher values simply run more steps per rendered
         /// frame, so movement and animation speed up without retraining.</summary>
         public float MovementSpeed { get; private set; } = 1f;
 
+        /// <summary>Skinned views tried at startup, in cycle order.  Paths and
+        /// mappings live in the views themselves.</summary>
+        private static readonly Type[] AvatarTypes =
+        {
+            typeof(XnAvatarView),
+            typeof(HertaAvatarView),
+        };
+
         private PfnnNetwork _network;
         private PfnnManifest _manifest;
         private PfnnController _controller;
         private SkeletonView _skeleton;
-        private SkinnedAvatarView _avatar;
-        private HertaAvatarView _herta;
+        private AvatarView[] _avatars = Array.Empty<AvatarView>();
         private TrajectoryRenderer _trajectory;
         private FollowCamera _cameraRig;
         private DemoHud _hud;
@@ -138,7 +152,6 @@ namespace PFNNDemo
             if (sceneTerrain == null)
             {
                 TerrainData data = Resources.Load<TerrainData>("WorldTerrain");
-                if (data == null) data = Resources.Load<TerrainData>("Terrain");
                 if (data != null)
                 {
                     GameObject go = Terrain.CreateTerrainGameObject(data);
@@ -171,7 +184,9 @@ namespace PFNNDemo
                 throw new FileNotFoundException("missing " + networkPath);
 
             _manifest = PfnnManifestLoader.Load(manifestPath);
-            _network = PfnnNetwork.Load(networkPath);
+            int bins = phaseBins > 0 ? phaseBins : _manifest.network.bins;
+            bins = Mathf.Clamp(bins, PfnnModelData.MinBins, PfnnModelData.MaxBins);
+            _network = PfnnNetwork.Load(networkPath, bins);
             ComputeShader shader = Resources.Load<ComputeShader>("PfnnInference");
             if (shader != null) _network.AttachGpu(shader);
         }
@@ -195,29 +210,22 @@ namespace PFNNDemo
             _skeleton = new GameObject("Skeleton").AddComponent<SkeletonView>();
             _skeleton.Build(_controller, _actor.transform);
 
-            GameObject avatarPrefab = Resources.Load<GameObject>("Characters/XN/XN_Character");
-            if (avatarPrefab != null)
+            var avatars = new List<AvatarView>();
+            foreach (Type type in AvatarTypes)
             {
-                var avatar = new GameObject("XN Avatar").AddComponent<SkinnedAvatarView>();
-                _avatar = avatar.Build(_controller, _actor.transform, avatarPrefab)
-                    ? avatar : null;
+                var go = new GameObject(type.Name);
+                var view = (AvatarView)go.AddComponent(type);
+                GameObject prefab = Resources.Load<GameObject>(view.ResourcePath);
+                if (prefab == null)
+                {
+                    Debug.LogWarning("[PFNN] optional avatar not found in Resources: " +
+                                     view.ResourcePath);
+                    Destroy(go);
+                    continue;
+                }
+                if (view.Build(_controller, _actor.transform, prefab)) avatars.Add(view);
             }
-            else
-            {
-                Debug.LogWarning("[PFNN] optional XN avatar not found in Resources");
-            }
-
-            GameObject hertaPrefab = Resources.Load<GameObject>("Characters/Herta/Herta");
-            if (hertaPrefab != null)
-            {
-                var herta = new GameObject("Herta Avatar").AddComponent<HertaAvatarView>();
-                _herta = herta.Build(_controller, _actor.transform, hertaPrefab)
-                    ? herta : null;
-            }
-            else
-            {
-                Debug.LogWarning("[PFNN] optional Herta avatar not found in Resources");
-            }
+            _avatars = avatars.ToArray();
 
             _trajectory = new GameObject("Debug").AddComponent<TrajectoryRenderer>();
             _trajectory.Build(_controller, transform);
@@ -280,60 +288,34 @@ namespace PFNNDemo
             _network.UseGpu = !_network.UseGpu;
         }
 
-        /// <summary>Cycles the display: debug skeleton → XN → Herta →
-        /// skeleton.  If one of the skinned models is missing its step is
-        /// skipped.</summary>
+        /// <summary>Switches the display: 0 = debug skeleton, 1..N =
+        /// <see cref="Avatars"/>[mode - 1].  Unavailable views are rejected.
+        /// The skeleton and all skinned views are mutually exclusive.</summary>
+        public void SetAvatarMode(int mode)
+        {
+            mode = Mathf.Clamp(mode, 0, _avatars.Length);
+            if (mode > 0 && !_avatars[mode - 1].Available) return;
+            for (int i = 0; i < _avatars.Length; i++)
+                _avatars[i].Visible = i == mode - 1;
+            if (_skeleton != null) _skeleton.Visible = mode == 0;
+            AvatarMode = mode;
+        }
+
+        /// <summary>Cycles the display: debug skeleton → each available avatar
+        /// → skeleton.  Missing or rejected models are skipped.</summary>
         public void ToggleSkinnedAvatar()
         {
-            if (!AvatarAvailable && !HertaAvailable) return;
-            if (AvatarMode == 0)
+            int count = _avatars.Length;
+            if (count == 0) return;
+            for (int step = 1; step <= count; step++)
             {
-                if (AvatarAvailable) SetSkinnedAvatar(true);
-                else SetHerta(true);
+                int next = (AvatarMode + step) % (count + 1);
+                if (next == 0 || _avatars[next - 1].Available)
+                {
+                    SetAvatarMode(next);
+                    return;
+                }
             }
-            else if (AvatarMode == 1)
-            {
-                if (HertaAvailable) SetHerta(true);
-                else SetSkinnedAvatar(false);
-            }
-            else
-            {
-                SetHerta(false);
-            }
-        }
-
-        public void SetSkinnedAvatar(bool visible)
-        {
-            if (visible)
-            {
-                if (_avatar == null || !_avatar.Available) return;
-                if (_herta != null) _herta.Visible = false;
-            }
-            else if (_avatar == null)
-            {
-                return;
-            }
-
-            _avatar.Visible = visible;
-            if (_skeleton != null) _skeleton.Visible = !visible && !HertaVisible;
-        }
-
-        /// <summary>Swaps the Herta MMD avatar in or out.  The XN view and the
-        /// debug skeleton are hidden while it is active.</summary>
-        public void SetHerta(bool visible)
-        {
-            if (visible)
-            {
-                if (_herta == null || !_herta.Available) return;
-                if (_avatar != null) _avatar.Visible = false;
-            }
-            else if (_herta == null)
-            {
-                return;
-            }
-
-            _herta.Visible = visible;
-            if (_skeleton != null) _skeleton.Visible = !visible && !AvatarVisible;
         }
 
         /// <summary>Teleports the character back to the centre spawn and clears
@@ -412,8 +394,8 @@ namespace PFNNDemo
             _actor.transform.rotation = Quaternion.Euler(
                 0f, _controller.GetInterpolatedYaw(alpha) * Mathf.Rad2Deg, 0f);
             _skeleton.UpdatePose(alpha, _jump.Offset);
-            if (_avatar != null) _avatar.UpdatePose(alpha, _jump.Offset);
-            if (_herta != null) _herta.UpdatePose(alpha, _jump.Offset);
+            foreach (AvatarView avatar in _avatars)
+                avatar.UpdatePose(alpha, _jump.Offset);
             _trajectory.UpdateVisual();
         }
 

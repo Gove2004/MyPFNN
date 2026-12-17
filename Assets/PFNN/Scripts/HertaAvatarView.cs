@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 namespace PFNNDemo
 {
     /// <summary>
-    /// Optional Herta (MMD) avatar.  The exported FBX keeps the original
+    /// Herta (MMD) character view.  The exported FBX keeps the original
     /// 563-bone MMD skeleton, so this view retargets the 31 PFNN joints onto
     /// the matching MMD bones by aligning each bone's rest direction with the
     /// corresponding PFNN limb direction.  Rotations are copied for the limbs;
@@ -17,7 +17,7 @@ namespace PFNNDemo
     /// whole model.  Legs drive the deform ("D") chain because the mesh weights
     /// use 足D/ひざD/足首D rather than the IK bones.
     /// </summary>
-    public sealed class HertaAvatarView : MonoBehaviour
+    public sealed class HertaAvatarView : AvatarView
     {
         private struct Drive
         {
@@ -51,56 +51,32 @@ namespace PFNNDemo
             { "右ひじ", "右手首", "LeftForeArm", "LeftHand" },
         };
 
-        private PfnnController _controller;
-        private GameObject _model;
         private Drive[] _drives;
         private Transform _pelvisBone;
         private Transform _spineBone;
+        private Transform _toeBone;
         private int _hipsJoint = -1;
         private int _lowerBackJoint = -1;
-        private readonly List<Material> _materials = new List<Material>();
-        private bool _available;
-        private bool _visible;
+        private readonly List<Material> _prepared = new List<Material>();
 
-        public bool Available => _available;
-        public int BoneCount => _drives != null ? _drives.Length : 0;
+        public override string Id => "Herta";
+        public override string DisplayNameZh => "黑塔";
+        public override string DisplayNameEn => "Herta";
+        public override string ResourcePath => "Characters/Herta/Herta";
+        public override int MinBoneCount => 12;
 
-        public bool Visible
+        // Walked for the autotest back shot so the leg chain shows up in the
+        // capture, then a close front shot for the face cards and hat.
+        public override float CaptureSeconds => 0.9f;
+        public override PfnnInput CaptureInput =>
+            new PfnnInput { MoveDirection = Vector3.forward };
+        public override float CaptureDistance => 2.1f;
+        public override float CaptureEyeHeight => 0.95f;
+        public override float CaptureLookHeight => 0.72f;
+
+        protected override bool OnModelReady(
+            PfnnController controller, Dictionary<string, Transform> byName)
         {
-            get => _visible;
-            set
-            {
-                _visible = value;
-                if (_model != null) _model.SetActive(value);
-            }
-        }
-
-        public bool Build(PfnnController controller, Transform parent,
-                          GameObject modelPrefab)
-        {
-            _controller = controller;
-            transform.SetParent(parent, false);
-            transform.name = "Herta Avatar";
-            if (modelPrefab == null) return false;
-
-            _model = Instantiate(modelPrefab, transform, false);
-            _model.name = "Herta_Character";
-            foreach (Animator animator in _model.GetComponentsInChildren<Animator>(true))
-            {
-                animator.enabled = false;
-                Destroy(animator);
-            }
-            foreach (Animation animation in _model.GetComponentsInChildren<Animation>(true))
-            {
-                animation.enabled = false;
-                Destroy(animation);
-            }
-
-            var byName = new Dictionary<string, Transform>();
-            foreach (Transform candidate in _model.GetComponentsInChildren<Transform>(true))
-                if (!byName.ContainsKey(candidate.name))
-                    byName.Add(candidate.name, candidate);
-
             var joints = new Dictionary<string, int>();
             for (int i = 0; i < controller.JointNames.Length; i++)
                 joints[controller.JointNames[i]] = i;
@@ -118,7 +94,6 @@ namespace PFNNDemo
                     !joints.TryGetValue(childName, out int child))
                 {
                     Debug.LogError($"[PFNN] Herta avatar mapping failed for {boneName}");
-                    Destroy(gameObject);
                     return false;
                 }
 
@@ -138,6 +113,7 @@ namespace PFNNDemo
             }
 
             _drives = drives.ToArray();
+            BoneCount = _drives.Length;
 
             // The pelvis and lumbar origins carry no direction of their own, so
             // nothing in the mapping table moves them.  Copy their world
@@ -146,6 +122,7 @@ namespace PFNNDemo
             // bends the legs in mid-air instead of lowering the body.
             _pelvisBone = byName.TryGetValue("下半身", out Transform pelvis) ? pelvis : null;
             _spineBone = byName.TryGetValue("上半身", out Transform spine) ? spine : null;
+            _toeBone = byName.TryGetValue("左足先EX", out Transform toe) ? toe : null;
             _hipsJoint = Array.IndexOf(controller.JointNames, "Hips");
             _lowerBackJoint = Array.IndexOf(controller.JointNames, "LowerBack");
             if (_pelvisBone == null)
@@ -154,15 +131,6 @@ namespace PFNNDemo
                      !legRoot.IsChildOf(_pelvisBone))
                 Debug.LogWarning("[PFNN] Herta 左足D is not under 下半身; " +
                                  "moving the pelvis will not move the legs");
-
-            PrepareMaterials();
-            Visible = false;
-            _available = true;
-
-            Transform toeBone = byName.TryGetValue("左足先EX", out Transform toe) ? toe : null;
-            Debug.Log($"[PFNN] Herta avatar ready: {_drives.Length} mapped bones, " +
-                      $"{_materials.Count} materials, " +
-                      $"pelvis {HeightOf(_pelvisBone):F2} m, toe {HeightOf(toeBone):F2} m");
             return true;
         }
 
@@ -174,10 +142,10 @@ namespace PFNNDemo
             return bone != null ? bone.position.y - transform.position.y : 0f;
         }
 
-        private void PrepareMaterials()
+        protected override void PrepareMaterials()
         {
             foreach (SkinnedMeshRenderer renderer in
-                     _model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                     Model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 renderer.updateWhenOffscreen = true;
                 renderer.shadowCastingMode = ShadowCastingMode.On;
@@ -186,8 +154,8 @@ namespace PFNNDemo
 
                 foreach (Material material in renderer.sharedMaterials)
                 {
-                    if (material == null || _materials.Contains(material)) continue;
-                    _materials.Add(material);
+                    if (material == null || _prepared.Contains(material)) continue;
+                    _prepared.Add(material);
 
                     // MMD eye/brow cards and hair strands are alpha-tested
                     // textures.  The FBX material description imports them as
@@ -202,20 +170,21 @@ namespace PFNNDemo
                     }
                 }
             }
+            Debug.Log($"[PFNN] Herta avatar ready: {_drives.Length} mapped bones, " +
+                      $"{_prepared.Count} materials, " +
+                      $"pelvis {HeightOf(_pelvisBone):F2} m, toe {HeightOf(_toeBone):F2} m");
         }
 
         /// <summary>Retargets the interpolated PFNN joint directions onto the
         /// MMD deform bones.  The model keeps its own bone lengths, so feet
         /// stay planted without extra IK; the root translation, the yaw, the
         /// jump lift and the hip/spine heights are copied directly.</summary>
-        public void UpdatePose(float alpha, float lift = 0f)
+        protected override void ApplyPose(float alpha, float lift)
         {
-            if (!_available || !_visible || _controller == null) return;
-
             Vector3 rise = Vector3.up * lift;
             Quaternion root = Quaternion.Euler(
-                0f, _controller.GetInterpolatedYaw(alpha) * Mathf.Rad2Deg, 0f);
-            transform.position = _controller.GetInterpolatedRoot(alpha) + rise;
+                0f, Controller.GetInterpolatedYaw(alpha) * Mathf.Rad2Deg, 0f);
+            transform.position = Controller.GetInterpolatedRoot(alpha) + rise;
             transform.rotation = root;
 
             // Pelvis and lumbar follow the PFNN hip/spine heights so a crouch
@@ -224,10 +193,10 @@ namespace PFNNDemo
             // below are absolute, so the two do not fight.
             if (_pelvisBone != null && _hipsJoint >= 0)
                 _pelvisBone.position =
-                    _controller.GetInterpolatedJoint(_hipsJoint, alpha) + rise;
+                    Controller.GetInterpolatedJoint(_hipsJoint, alpha) + rise;
             if (_spineBone != null && _lowerBackJoint >= 0)
                 _spineBone.position =
-                    _controller.GetInterpolatedJoint(_lowerBackJoint, alpha) + rise;
+                    Controller.GetInterpolatedJoint(_lowerBackJoint, alpha) + rise;
 
             // The aim direction is brought into model space before aligning and
             // the root yaw is applied afterwards.  Aligning in world space
@@ -239,8 +208,8 @@ namespace PFNNDemo
             Quaternion inverseRoot = Quaternion.Inverse(root);
             foreach (Drive drive in _drives)
             {
-                Vector3 target = _controller.GetInterpolatedJoint(drive.Child, alpha) -
-                                 _controller.GetInterpolatedJoint(drive.Joint, alpha);
+                Vector3 target = Controller.GetInterpolatedJoint(drive.Child, alpha) -
+                                 Controller.GetInterpolatedJoint(drive.Joint, alpha);
                 if (target.sqrMagnitude < 1e-10f) continue;
 
                 Quaternion delta = Quaternion.FromToRotation(

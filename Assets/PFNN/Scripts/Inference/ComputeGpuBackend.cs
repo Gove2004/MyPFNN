@@ -13,6 +13,7 @@ namespace PFNNDemo.Inference
     public sealed class ComputeGpuBackend : IPfnnInferenceBackend
     {
         private readonly ComputeShader _shader;
+        private readonly PfnnModelData _data;
         private readonly int _kernel0;
         private readonly int _kernel1;
         private readonly int _kernel2;
@@ -32,6 +33,7 @@ namespace PFNNDemo.Inference
             if (data == null) throw new ArgumentNullException(nameof(data));
             if (!SystemInfo.supportsComputeShaders)
                 throw new NotSupportedException("compute shaders are not supported");
+            _data = data;
 
             _kernel0 = shader.FindKernel("Layer0");
             _kernel1 = shader.FindKernel("Layer1");
@@ -107,7 +109,7 @@ namespace PFNNDemo.Inference
                 throw new ArgumentException($"y must be {PfnnModelData.YDim}");
 
             _x.SetData(x);
-            _shader.SetInt("_Bin", PfnnModelData.BinForPhase(phase));
+            _shader.SetInt("_Bin", _data.BinForPhase(phase));
             _shader.Dispatch(_kernel0, (PfnnModelData.HDim + 63) / 64, 1, 1);
             _shader.Dispatch(_kernel1, (PfnnModelData.HDim + 63) / 64, 1, 1);
             _shader.Dispatch(_kernel2, (PfnnModelData.YDim + 63) / 64, 1, 1);

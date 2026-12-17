@@ -53,7 +53,7 @@ namespace PFNNDemo
                     // backends report 1; normalise so one notch always moves the
                     // camera the same amount.
                     float notches = Mathf.Abs(wheel) > 8f ? wheel / 120f : wheel;
-                    _distance = Mathf.Clamp(_distance - notches * 0.6f, 2.2f, 11f);
+                    _distance = Mathf.Clamp(_distance - notches * 0.6f, 1.0f, 10f);
                 }
             }
 

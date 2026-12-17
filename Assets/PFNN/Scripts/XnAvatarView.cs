@@ -1,18 +1,17 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace PFNNDemo
 {
     /// <summary>
-    /// Optional skinned replacement for the debug skeleton.  The XN character
-    /// in Resources is authored with the same 31-joint hierarchy and bone
-    /// lengths as the PFNN rig, so it can be driven directly from the
-    /// controller's joint positions.  Rotations are rebuilt from the bind pose
-    /// by aiming each bone at its semantic child, which keeps the mesh's limb
-    /// volumes intact while the root follows the network.
+    /// XN character view.  The model in Resources is authored with the same
+    /// 31-joint hierarchy and bone lengths as the PFNN rig, so it can be
+    /// driven directly from the controller's joint positions.  Rotations are
+    /// rebuilt from the bind pose by aiming each bone at its semantic child,
+    /// which keeps the mesh's limb volumes intact while the root follows the
+    /// network.
     /// </summary>
-    public sealed class SkinnedAvatarView : MonoBehaviour
+    public sealed class XnAvatarView : AvatarView
     {
         private readonly struct Spec
         {
@@ -72,68 +71,31 @@ namespace PFNNDemo
             17, 18, 19, 20, 21, 22, -1, 24, 25, 26, 27, 28, 29, -1, -1,
         };
 
-        private PfnnController _controller;
-        private GameObject _model;
         private Transform[] _bones;
         private int[] _children;
         private Vector3[] _bindDirections;
         private Quaternion[] _bindRotations;
         private Vector3[] _targets;
-        private readonly List<Material> _materials = new List<Material>();
         private readonly Dictionary<string, Material> _materialByName =
             new Dictionary<string, Material>();
-        private bool _available;
-        private bool _visible;
 
-        public bool Available => _available;
+        public override string Id => "XN";
+        public override string DisplayNameZh => "XN";
+        public override string DisplayNameEn => "XN";
+        public override string ResourcePath => "Characters/XN/XN_Character";
+        public override int MinBoneCount => PfnnController.JointCount;
 
-        public bool Visible
+        protected override bool OnModelReady(
+            PfnnController controller, Dictionary<string, Transform> byName)
         {
-            get => _visible;
-            set
-            {
-                _visible = value;
-                if (_model != null) _model.SetActive(value);
-            }
-        }
-
-        public int BoneCount => _bones != null ? _bones.Length : 0;
-
-        public bool Build(PfnnController controller, Transform parent,
-                          GameObject modelPrefab)
-        {
-            _controller = controller;
-            transform.SetParent(parent, false);
-            transform.name = "XN Avatar";
-            if (modelPrefab == null) return false;
-
-            _model = Instantiate(modelPrefab, transform, false);
-            _model.name = "XN_Character";
-            foreach (Animator animator in _model.GetComponentsInChildren<Animator>(true))
-            {
-                animator.enabled = false;
-                Destroy(animator);
-            }
-            foreach (Animation animation in _model.GetComponentsInChildren<Animation>(true))
-            {
-                animation.enabled = false;
-                Destroy(animation);
-            }
-
-            var byName = new Dictionary<string, Transform>();
-            foreach (Transform candidate in _model.GetComponentsInChildren<Transform>(true))
-                if (!byName.ContainsKey(candidate.name))
-                    byName.Add(candidate.name, candidate);
-
             int count = controller.JointNames.Length;
             _bones = new Transform[count];
             for (int i = 0; i < count; i++)
             {
                 if (!byName.TryGetValue(controller.JointNames[i], out Transform bone))
                 {
-                    Debug.LogError("[PFNN] skinned avatar is missing bone " +
+                    Debug.LogError("[PFNN] XN avatar is missing bone " +
                                    controller.JointNames[i]);
-                    Destroy(gameObject);
                     return false;
                 }
                 _bones[i] = bone;
@@ -160,11 +122,7 @@ namespace PFNNDemo
                     ? local.normalized : Vector3.zero;
             }
 
-            ReplaceMaterials();
-            Visible = false;
-            _available = true;
-            Debug.Log($"[PFNN] skinned avatar ready: {count} bones, " +
-                      $"{_materials.Count} materials");
+            BoneCount = count;
             return true;
         }
 
@@ -181,13 +139,13 @@ namespace PFNNDemo
             return first;
         }
 
-        private void ReplaceMaterials()
+        protected override void PrepareMaterials()
         {
             var specs = new Dictionary<string, Spec>();
             foreach (Spec spec in Specs) specs[spec.Name] = spec;
 
             foreach (SkinnedMeshRenderer renderer in
-                     _model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                     Model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 renderer.updateWhenOffscreen = true;
                 renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
@@ -205,12 +163,14 @@ namespace PFNNDemo
                             : ConvertFallback(source[i]);
                         material.name = name;
                         _materialByName.Add(name, material);
-                        _materials.Add(material);
+                        Materials.Add(material);
                     }
                     replacements[i] = material;
                 }
                 renderer.sharedMaterials = replacements;
             }
+            Debug.Log($"[PFNN] XN avatar ready: {BoneCount} bones, " +
+                      $"{Materials.Count} materials");
         }
 
         private static Material CreateMaterial(Spec spec)
@@ -273,18 +233,16 @@ namespace PFNNDemo
         /// <summary>Drives the imported bones from the same interpolated joint
         /// positions as <see cref="SkeletonView"/>.  The vertical jump offset
         /// is added here because the network root stays on the terrain.</summary>
-        public void UpdatePose(float alpha, float lift = 0f)
+        protected override void ApplyPose(float alpha, float lift)
         {
-            if (!_available || !_visible || _controller == null) return;
-
             Vector3 rise = Vector3.up * lift;
             int count = _bones.Length;
             for (int i = 0; i < count; i++)
-                _targets[i] = _controller.GetInterpolatedJoint(i, alpha) + rise;
+                _targets[i] = Controller.GetInterpolatedJoint(i, alpha) + rise;
 
-            float yaw = _controller.GetInterpolatedYaw(alpha) * Mathf.Rad2Deg;
+            float yaw = Controller.GetInterpolatedYaw(alpha) * Mathf.Rad2Deg;
             Quaternion root = Quaternion.Euler(0f, yaw, 0f);
-            transform.position = _controller.GetInterpolatedRoot(alpha) + rise;
+            transform.position = Controller.GetInterpolatedRoot(alpha) + rise;
             transform.rotation = root;
 
             _bones[0].position = _targets[0];
@@ -308,11 +266,9 @@ namespace PFNNDemo
             }
         }
 
-        private void OnDestroy()
+        protected override void OnDestroy()
         {
-            foreach (Material material in _materials)
-                if (material != null) Destroy(material);
-            _materials.Clear();
+            base.OnDestroy();
             _materialByName.Clear();
         }
     }

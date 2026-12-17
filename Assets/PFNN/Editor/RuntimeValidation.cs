@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using PFNNDemo.Inference;
 using UnityEditor;
 using UnityEngine;
 
@@ -40,9 +41,8 @@ namespace PFNNDemo.EditorTools
             string folder = Path.Combine(Application.streamingAssetsPath, "PFNN");
             PfnnManifest manifest = PfnnManifestLoader.Load(
                 Path.Combine(folder, "pfnn_manifest.json"));
-            PfnnNetwork network = PfnnNetwork.Load(
-                Path.Combine(folder, "pfnn_runtime.bin"));
-            using var networkScope = network;
+            string runtimePath = Path.Combine(folder, "pfnn_runtime.bin");
+            using var network = PfnnNetwork.Load(runtimePath, manifest.network.bins);
             List<PfnnReferenceCase> cases = PfnnReference.Load(
                 Path.Combine(folder, "pfnn_reference.bin"));
 
@@ -78,12 +78,28 @@ namespace PFNNDemo.EditorTools
             if (cases.Count < 50) failures.Add("too few reference cases");
             if (maxError > 5e-3) failures.Add($"inference error {maxError:E2}");
 
-            int binLow = PfnnNetwork.BinForPhase(0f);
-            int binHigh = PfnnNetwork.BinForPhase(0.999f);
-            int binWrap = PfnnNetwork.BinForPhase(1f);
-            if (binLow != 0 || binHigh != 49 || binWrap != 0)
+            int bins = network.LoadedBins;
+            int binLow = network.BinForPhase(0f);
+            int binHigh = network.BinForPhase(0.999f);
+            int binWrap = network.BinForPhase(1f);
+            if (binLow != 0 || binHigh != bins - 1 || binWrap != 0)
                 failures.Add("phase bin mapping");
-            if (network.LoadedBins != 50) failures.Add("bin count");
+            if (bins != manifest.network.bins) failures.Add("bin count");
+
+            // Confirm the load-time bin count is actually adjustable: baking
+            // half as many bins must change the mapping and still run a pass.
+            int half = Math.Max(PfnnModelData.MinBins, bins / 2);
+            using (var shorter = PfnnNetwork.Load(runtimePath, half))
+            {
+                if (shorter.LoadedBins != half)
+                    failures.Add($"custom bin count {shorter.LoadedBins} != {half}");
+                if (shorter.BinForPhase(0.999f) != half - 1)
+                    failures.Add("custom phase bin mapping");
+                var yShort = new float[PfnnNetwork.YDim];
+                shorter.Infer(cases[0].Input, cases[0].Phase, yShort);
+                foreach (float value in yShort)
+                    if (!float.IsFinite(value)) { failures.Add("custom-bin output not finite"); break; }
+            }
 
             float terrainMaxError;
             int terrainSamples;
@@ -120,9 +136,6 @@ namespace PFNNDemo.EditorTools
             samples = 0;
             TerrainData data = AssetDatabase.LoadAssetAtPath<TerrainData>(
                 "Assets/PFNN/Resources/WorldTerrain.asset");
-            if (data == null)
-                data = AssetDatabase.LoadAssetAtPath<TerrainData>(
-                    "Assets/PFNN/Resources/Terrain.asset");
             if (data == null)
             {
                 failures.Add("terrain data missing");

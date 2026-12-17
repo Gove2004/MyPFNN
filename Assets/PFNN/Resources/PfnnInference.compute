@@ -1,7 +1,7 @@
-// GPU forward pass for the 50 precomputed PFNN phase bins.
-// One thread per output neuron; weights are the same little-endian float
-// arrays exported by pfnn/export_unity.py.  The CPU path in PfnnNetwork.cs
-// remains available as a fallback and for deterministic validation.
+// GPU forward pass for the PFNN phase bins baked from the exported slices.
+// One thread per output neuron; weights are the same float arrays baked by
+// PfnnModelData.BakeBins.  The CPU path in PfnnNetwork.cs remains available
+// as a fallback and for deterministic validation.
 
 #pragma kernel Layer0
 #pragma kernel Layer1

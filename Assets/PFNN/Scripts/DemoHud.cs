@@ -440,11 +440,11 @@ namespace PFNNDemo
                                 T("模型", "model") + $" {PfnnController.SimulationHz:F0} Hz";
             _moveValueText.text = T("当前", "now") + $" {_bootstrap.MovementSpeed:F2}×";
 
-            bool avatarAvailable = _bootstrap.AvatarAvailable || _bootstrap.HertaAvailable;
+            bool avatarAvailable = _bootstrap.Avatars != null && _bootstrap.Avatars.Length > 0;
             if (_avatarButton != null) _avatarButton.interactable = avatarAvailable;
-            string avatarMode = _bootstrap.AvatarMode == 1
-                ? "XN"
-                : _bootstrap.AvatarMode == 2 ? T("黑塔", "Herta") : T("关", "Off");
+            string avatarMode = _bootstrap.CurrentAvatar != null
+                ? _bootstrap.CurrentAvatar.LocalizedName(_language == LanguageChinese)
+                : T("关", "Off");
             _avatarButtonText.text = T("蒙皮角色", "Skinned avatar") + "  " +
                 (avatarAvailable ? avatarMode : T("不可用", "N/A"));
             _avatarButtonText.color = avatarAvailable ? TextColor : DimColor;
@@ -467,9 +467,10 @@ namespace PFNNDemo
 
         private void UpdateTelemetry()
         {
-            int bin = PfnnNetwork.BinForPhase(_controller.Phase);
+            int bin = _network != null ? _network.BinForPhase(_controller.Phase) : 0;
+            int bins = _network != null ? _network.LoadedBins : 0;
             _phaseText.text = T("相位", "phase") + $" {_controller.Phase:F3}   " +
-                              T("区间", "bin") + $" {bin:00} / 49";
+                              T("区间", "bin") + $" {bin:00} / {Mathf.Max(0, bins - 1):00}";
             _speedText.text = T("速度", "speed") +
                               $" {_controller.Speed * _bootstrap.MovementSpeed:F2} m/s   " +
                               T("阻尼", "damping") + $" {_controller.Damping:F2}";

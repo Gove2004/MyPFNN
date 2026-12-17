@@ -16,7 +16,6 @@ namespace PFNNDemo
     /// </summary>
     public sealed class PfnnNetwork : IDisposable
     {
-        public const int Bins = PfnnModelData.Bins;
         public const int XDim = PfnnModelData.XDim;
         public const int HDim = PfnnModelData.HDim;
         public const int YDim = PfnnModelData.YDim;
@@ -43,15 +42,17 @@ namespace PFNNDemo
 
         private PfnnNetwork() { }
 
-        public static PfnnNetwork Load(string path)
+        /// <summary>Loads the exported slices and bakes <paramref name="bins"/>
+        /// phase bins (0 = the bin count stored in the file header).</summary>
+        public static PfnnNetwork Load(string path, int bins = 0)
         {
             var watch = Stopwatch.StartNew();
             var network = new PfnnNetwork();
             try
             {
-                network._data = PfnnModelData.Load(path);
+                network._data = PfnnModelData.Load(path, bins);
                 network._cpu = new BurstCpuBackend(network._data);
-                network.LoadedBins = Bins;
+                network.LoadedBins = network._data.Bins;
             }
             catch
             {
@@ -69,7 +70,10 @@ namespace PFNNDemo
             return network;
         }
 
-        public static int BinForPhase(float phase) => PfnnModelData.BinForPhase(phase);
+        public int BinForPhase(float phase)
+        {
+            return _data != null ? _data.BinForPhase(phase) : 0;
+        }
 
         /// <summary>
         /// Uploads the model once and self-tests GPU against the Burst CPU
@@ -207,7 +211,8 @@ namespace PFNNDemo
                 manifest.joints.rest_pose_flat == null ||
                 manifest.joints.rest_pose_flat.Length != 31 * 3)
                 throw new InvalidDataException("pfnn_manifest.json: bad joint block");
-            if (manifest.network.bins != PfnnNetwork.Bins ||
+            if (manifest.network.bins < PfnnModelData.MinBins ||
+                manifest.network.bins > PfnnModelData.MaxBins ||
                 manifest.network.slices != PfnnModelData.Slices ||
                 manifest.network.xdim != PfnnNetwork.XDim ||
                 manifest.network.hdim != PfnnNetwork.HDim ||
